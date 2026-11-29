@@ -16,6 +16,7 @@ import {
     toggleRedUnderline,
     toggleRedWavy,
     convertSelectionToFraction,
+    breakSelectionIntoSentences,
 } from "./editor-utils";
 import { promptAnnotation } from "./annotation";
 import { LanguageInputModal } from "./language-input-modal";
@@ -44,6 +45,7 @@ const EDITOR_ACTIONS: Partial<Record<ToolbarButtonId, (editor: Editor) => void>>
     "remove-callout": removeCallout,
     "table-to-md": convertHtmlTableToMarkdown,
     "to-fraction": convertSelectionToFraction,
+    "break-sentences": breakSelectionIntoSentences,
 };
 
 export class EditorToolbarManager {

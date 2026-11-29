@@ -54,6 +54,231 @@ typeof SuppressedError === "function" ? SuppressedError : function (error, suppr
     return e.name = "SuppressedError", e.error = error, e.suppressed = suppressed, e;
 };
 
+/**
+ * 把选中文字按句末标点拆成一行一句。
+ * 英文句号后原有的空格留在上一行，和「capability. \nAt」一致。
+ * 小数、行首编号、单字母缩写（U.S. / e.g.）和 Mr. / Dr. 这类称呼不拆。
+ */
+const ABBREV = new Set([
+    "mr",
+    "mrs",
+    "ms",
+    "dr",
+    "prof",
+    "sr",
+    "jr",
+    "st",
+    "vs",
+    "inc",
+    "ltd",
+    "co",
+    "corp",
+    "gen",
+    "rep",
+    "sen",
+    "gov",
+    "lt",
+    "col",
+    "rev",
+    "hon",
+    "pres",
+    "dept",
+    "univ",
+    "eg",
+    "ie",
+    "cf",
+    "al",
+    "mt",
+    "ft",
+    "jan",
+    "feb",
+    "mar",
+    "apr",
+    "jun",
+    "jul",
+    "aug",
+    "sep",
+    "sept",
+    "oct",
+    "nov",
+    "dec",
+]);
+const HARD_CLOSERS = new Set(["”", "’", "」", "』", "）", ")", "]", "】", "》", "*", "_"]);
+function isHSpace(ch) {
+    return ch === " " || ch === "\t" || ch === "\u00a0" || ch === "\u3000";
+}
+function isDigitChar(ch) {
+    return (ch >= "0" && ch <= "9") || (ch >= "０" && ch <= "９");
+}
+function isLatinLetter(ch) {
+    return (ch >= "A" && ch <= "Z") || (ch >= "a" && ch <= "z");
+}
+function isUpperLatin(ch) {
+    return ch >= "A" && ch <= "Z";
+}
+function isCjk(ch) {
+    var _a;
+    const code = (_a = ch.codePointAt(0)) !== null && _a !== void 0 ? _a : 0;
+    return (code >= 0x3400 && code <= 0x9fff) || (code >= 0xf900 && code <= 0xfaff);
+}
+function isSentenceStart(ch) {
+    return isUpperLatin(ch) || isCjk(ch) || "\"“‘'「『（([《".includes(ch);
+}
+function consumeClosers(src, index) {
+    let p = index;
+    while (p < src.length) {
+        const ch = src[p];
+        if (HARD_CLOSERS.has(ch)) {
+            p += 1;
+            continue;
+        }
+        if (ch === '"' || ch === "'") {
+            const next = p + 1 < src.length ? src[p + 1] : "";
+            if (next === "" || isHSpace(next) || next === "\n" || HARD_CLOSERS.has(next)) {
+                p += 1;
+                continue;
+            }
+        }
+        break;
+    }
+    return p;
+}
+/** 单个英文句号是不是句子结束，而不是小数、编号或缩写 */
+function isSinglePeriodBoundary(src, index) {
+    const prev = index > 0 ? src[index - 1] : "";
+    const next = index + 1 < src.length ? src[index + 1] : "";
+    if (isDigitChar(prev) && isDigitChar(next)) {
+        return false;
+    }
+    if (isDigitChar(prev)) {
+        let p = index - 1;
+        while (p >= 0 && isDigitChar(src[p])) {
+            p -= 1;
+        }
+        let q = p;
+        while (q >= 0 && isHSpace(src[q])) {
+            q -= 1;
+        }
+        if (q < 0 || src[q] === "\n") {
+            return false;
+        }
+        return true;
+    }
+    let p = index - 1;
+    while (p >= 0 && HARD_CLOSERS.has(src[p])) {
+        p -= 1;
+    }
+    if (p < 0) {
+        return false;
+    }
+    const before = src[p];
+    if (isCjk(before)) {
+        return true;
+    }
+    if (!isLatinLetter(before)) {
+        return false;
+    }
+    const wordEnd = p + 1;
+    while (p >= 0 && isLatinLetter(src[p])) {
+        p -= 1;
+    }
+    const word = src.slice(p + 1, wordEnd);
+    if (word.length === 1) {
+        return false;
+    }
+    if (ABBREV.has(word.toLowerCase())) {
+        return false;
+    }
+    return true;
+}
+function findBoundary(src, index) {
+    const ch = src[index];
+    let after = index;
+    let keepSpaces = false;
+    if (ch === "。" || ch === "！" || ch === "？" || ch === "．") {
+        if (ch === "．") {
+            const prev = index > 0 ? src[index - 1] : "";
+            const next = index + 1 < src.length ? src[index + 1] : "";
+            if (isDigitChar(prev) && isDigitChar(next)) {
+                return null;
+            }
+        }
+        after = index + 1;
+    }
+    else if (ch === "…" || ch === "⋯" || ch === "‥") {
+        after = index + 1;
+        while (after < src.length && (src[after] === "…" || src[after] === "⋯" || src[after] === "‥")) {
+            after += 1;
+        }
+    }
+    else if (ch === "." || ch === "!" || ch === "?") {
+        if (ch === ".") {
+            let dotEnd = index + 1;
+            while (dotEnd < src.length && src[dotEnd] === ".") {
+                dotEnd += 1;
+            }
+            if (dotEnd - index === 1 && !isSinglePeriodBoundary(src, index)) {
+                return null;
+            }
+            after = dotEnd;
+        }
+        else {
+            after = index + 1;
+            while (after < src.length && (src[after] === "!" || src[after] === "?")) {
+                after += 1;
+            }
+        }
+        keepSpaces = true;
+    }
+    else {
+        return null;
+    }
+    after = consumeClosers(src, after);
+    let look = after;
+    while (look < src.length && isHSpace(src[look])) {
+        look += 1;
+    }
+    if (look >= src.length || src[look] === "\n") {
+        return null;
+    }
+    if (keepSpaces) {
+        if (look === after) {
+            if (!isCjk(src[look])) {
+                return null;
+            }
+            keepSpaces = false;
+        }
+        else if (!isSentenceStart(src[look])) {
+            return null;
+        }
+    }
+    return { afterPunct: after, keepSpaces };
+}
+function breakSentences(text) {
+    const src = text.replace(/\r\n/g, "\n").replace(/\r/g, "\n");
+    let out = "";
+    let i = 0;
+    while (i < src.length) {
+        const boundary = findBoundary(src, i);
+        if (!boundary) {
+            out += src[i];
+            i += 1;
+            continue;
+        }
+        out += src.slice(i, boundary.afterPunct);
+        let next = boundary.afterPunct;
+        while (next < src.length && isHSpace(src[next])) {
+            next += 1;
+        }
+        if (boundary.keepSpaces) {
+            out += src.slice(boundary.afterPunct, next);
+        }
+        out += "\n";
+        i = next;
+    }
+    return out;
+}
+
 /** 把选区里的 a/b 转成 LaTeX \frac{a}{b} */
 const SLASH = /[/／]/;
 function hasSlash(text) {
@@ -1263,6 +1488,10 @@ function removeRedInSelection(editor) {
 function convertSelectionToFraction(editor) {
     rewriteSelection(editor, convertTextToLatexFraction);
 }
+/** 选中文字按句号、问号、叹号等拆成一行一句 */
+function breakSelectionIntoSentences(editor) {
+    rewriteSelection(editor, breakSentences);
+}
 
 const DEFAULT_ANNO_PALETTE = [
     { id: "yellow", name: "黄色", hex: "#ffd000" },
@@ -2140,6 +2369,7 @@ const ALL_TOOLBAR_BUTTONS = [
     "code-language",
     "callout",
     "annotate",
+    "break-sentences",
     "remove-callout",
     "bold",
     "flatten-to-bold",
@@ -2154,7 +2384,7 @@ const ALL_TOOLBAR_BUTTONS = [
     "to-fraction",
 ];
 /** 当前布局版本：有快捷键的按钮移出工具栏，默认只保留常用项 */
-const TOOLBAR_LAYOUT_VERSION = 4;
+const TOOLBAR_LAYOUT_VERSION = 5;
 const DEFAULT_SETTINGS = {
     defaultCodeLanguage: "",
     codeLanguages: ["java", "python", "javascript", "typescript", "bash", "sql", "jsp", ""],
@@ -2165,6 +2395,7 @@ const DEFAULT_SETTINGS = {
         "code-language",
         "callout",
         "annotate",
+        "break-sentences",
         "flatten-to-bold",
         "red-underline",
         "table-to-md",
@@ -2192,6 +2423,7 @@ const TOOLBAR_BUTTON_LABELS = {
     "red-wavy": "红+波浪线",
     callout: "提示",
     annotate: "批注",
+    "break-sentences": "按句换行",
     "remove-callout": "取消提示",
     "table-to-md": "表格转MD",
     "to-fraction": "转分数",
@@ -4645,6 +4877,7 @@ const EDITOR_ACTIONS = {
     "remove-callout": removeCallout,
     "table-to-md": convertHtmlTableToMarkdown,
     "to-fraction": convertSelectionToFraction,
+    "break-sentences": breakSelectionIntoSentences,
 };
 class EditorToolbarManager {
     constructor(plugin) {
@@ -7814,6 +8047,11 @@ class FormatHotkeysPlugin extends ObsidianApi.Plugin {
                 editorCallback: (editor) => convertSelectionToFraction(editor),
             });
             this.addCommand({
+                id: "break-sentences",
+                name: "按句换行",
+                editorCallback: (editor) => breakSelectionIntoSentences(editor),
+            });
+            this.addCommand({
                 id: "add-annotation",
                 name: "高亮并批注",
                 editorCallback: (editor) => promptAnnotation(this.app, editor),
@@ -8233,7 +8471,7 @@ class FormatHotkeysPlugin extends ObsidianApi.Plugin {
                     this.settings.toolbarButtonOrder = [...DEFAULT_SETTINGS.toolbarButtonOrder];
                 }
                 else if (previousLayout < TOOLBAR_LAYOUT_VERSION) {
-                    for (const id of ["to-fraction", "annotate"]) {
+                    for (const id of ["to-fraction", "annotate", "break-sentences"]) {
                         if (!this.settings.toolbarButtonOrder.includes(id)) {
                             this.settings.toolbarButtonOrder.push(id);
                         }

@@ -1,4 +1,5 @@
 import { Editor } from "obsidian";
+import { breakSentences } from "./break-sentences";
 import { convertTextToLatexFraction } from "./fraction";
 import { planHighlightEdit } from "./highlight";
 import { flattenInlineToBold, selectionAlreadyBoldWrapped, stripRedMarkup } from "./inline-format";
@@ -745,5 +746,10 @@ export function removeRedInSelection(editor: Editor): void {
 /** 将选区中的 a/b 转为 LaTeX 分数 \frac{a}{b} */
 export function convertSelectionToFraction(editor: Editor): void {
     rewriteSelection(editor, convertTextToLatexFraction);
+}
+
+/** 选中文字按句号、问号、叹号等拆成一行一句 */
+export function breakSelectionIntoSentences(editor: Editor): void {
+    rewriteSelection(editor, breakSentences);
 }
 

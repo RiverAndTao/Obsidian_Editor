@@ -19,6 +19,7 @@ import {
     toggleRedUnderline,
     toggleRedWavy,
     convertSelectionToFraction,
+    breakSelectionIntoSentences,
 } from "./editor-utils";
 import {
     ALL_TOOLBAR_BUTTONS,
@@ -223,6 +224,12 @@ export default class FormatHotkeysPlugin extends Plugin {
             id: "to-fraction",
             name: "转为 LaTeX 分数",
             editorCallback: (editor: Editor) => convertSelectionToFraction(editor),
+        });
+
+        this.addCommand({
+            id: "break-sentences",
+            name: "按句换行",
+            editorCallback: (editor: Editor) => breakSelectionIntoSentences(editor),
         });
 
         this.addCommand({
@@ -667,7 +674,7 @@ export default class FormatHotkeysPlugin extends Plugin {
             if (this.settings.toolbarButtonOrder.length === 0) {
                 this.settings.toolbarButtonOrder = [...DEFAULT_SETTINGS.toolbarButtonOrder];
             } else if (previousLayout < TOOLBAR_LAYOUT_VERSION) {
-                for (const id of ["to-fraction", "annotate"] as ToolbarButtonId[]) {
+                for (const id of ["to-fraction", "annotate", "break-sentences"] as ToolbarButtonId[]) {
                     if (!this.settings.toolbarButtonOrder.includes(id)) {
                         this.settings.toolbarButtonOrder.push(id);
                     }

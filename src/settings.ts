@@ -21,7 +21,8 @@ export type ToolbarButtonId =
     | "red-underline"
     | "red-wavy"
     | "to-fraction"
-    | "annotate";
+    | "annotate"
+    | "break-sentences";
 
 /** 全部可配置到工具栏的按钮（不含已改快捷键的「、」） */
 export const ALL_TOOLBAR_BUTTONS: ToolbarButtonId[] = [
@@ -30,6 +31,7 @@ export const ALL_TOOLBAR_BUTTONS: ToolbarButtonId[] = [
     "code-language",
     "callout",
     "annotate",
+    "break-sentences",
     "remove-callout",
     "bold",
     "flatten-to-bold",
@@ -61,7 +63,7 @@ export interface FormatHotkeysSettings {
 }
 
 /** 当前布局版本：有快捷键的按钮移出工具栏，默认只保留常用项 */
-export const TOOLBAR_LAYOUT_VERSION = 4;
+export const TOOLBAR_LAYOUT_VERSION = 5;
 
 export const DEFAULT_SETTINGS: FormatHotkeysSettings = {
     defaultCodeLanguage: "",
@@ -73,6 +75,7 @@ export const DEFAULT_SETTINGS: FormatHotkeysSettings = {
         "code-language",
         "callout",
         "annotate",
+        "break-sentences",
         "flatten-to-bold",
         "red-underline",
         "table-to-md",
@@ -101,6 +104,7 @@ export const TOOLBAR_BUTTON_LABELS: Record<ToolbarButtonId, string> = {
     "red-wavy": "红+波浪线",
     callout: "提示",
     annotate: "批注",
+    "break-sentences": "按句换行",
     "remove-callout": "取消提示",
     "table-to-md": "表格转MD",
     "to-fraction": "转分数",
