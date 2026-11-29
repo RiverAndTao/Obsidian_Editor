@@ -13,6 +13,7 @@ Obsidian 插件：用快捷键和底部工具栏快速排版 Markdown，并提�
 | 设为 1～5 级标题 | `Ctrl/Cmd + 1` … `5` |
 | 下划线 | `Ctrl/Cmd + U` |
 | 红色文字 | `Ctrl/Cmd + R` |
+| 高亮（再按一次取消） | `Ctrl/Cmd + Q` |
 | 创建代码块 | `Ctrl/Cmd + Alt + D` |
 | 插入顿号（、） | `Alt + \`` |
 

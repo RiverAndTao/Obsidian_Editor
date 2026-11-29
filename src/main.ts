@@ -13,6 +13,7 @@ import {
     removeCallout,
     convertHtmlTableToMarkdown,
     toggleBold,
+    toggleHighlight,
     flattenSelectionToBold,
     removeRedInSelection,
     toggleRedUnderline,
@@ -122,6 +123,13 @@ export default class FormatHotkeysPlugin extends Plugin {
             name: "切换红色文字",
             editorCallback: (editor: Editor) => toggleWrap(editor, RED_OPEN, RED_CLOSE),
             hotkeys: [{ modifiers: ["Mod"], key: "r" }],
+        });
+
+        this.addCommand({
+            id: "toggle-highlight",
+            name: "切换高亮",
+            editorCallback: (editor: Editor) => toggleHighlight(editor),
+            hotkeys: [{ modifiers: ["Mod"], key: "q" }],
         });
 
         this.addCommand({
