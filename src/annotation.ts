@@ -228,6 +228,27 @@ function askAnnotation(app: App, initial: { comment: string; color: AnnoColor },
     return new AnnotationModal(app, initial, title, allowRemove).openAndWait();
 }
 
+/** 回车保存，Shift+回车换行。输入法用回车上屏时不保存。 */
+function onAnnoEnterSave(input: HTMLTextAreaElement, save: () => void): void {
+    let composing = false;
+    input.addEventListener("compositionstart", () => {
+        composing = true;
+    });
+    input.addEventListener("compositionend", () => {
+        window.setTimeout(() => {
+            composing = false;
+        }, 0);
+    });
+    input.addEventListener("keydown", (ev: KeyboardEvent) => {
+        if (ev.key !== "Enter" || ev.shiftKey || ev.isComposing || composing || ev.keyCode === 229) {
+            return;
+        }
+        ev.preventDefault();
+        ev.stopPropagation();
+        save();
+    });
+}
+
 class AnnotationModal extends Modal {
     private resolve: (value: AnnoDraft | null) => void;
     private settled = false;
@@ -285,7 +306,11 @@ class AnnotationModal extends Modal {
 
         const input = contentEl.createEl("textarea", {
             cls: "fh-anno-input",
-            attr: { placeholder: "解释或评论，可留空", rows: "5" },
+            attr: {
+                placeholder: "解释或评论，可留空",
+                rows: "5",
+                title: "Enter 保存，Shift+Enter 换行",
+            },
         });
         input.value = this.initial.comment;
 
@@ -300,17 +325,16 @@ class AnnotationModal extends Modal {
         right.createEl("button", { text: "取消" }).addEventListener("click", () => {
             this.finish(null);
         });
-        const save = right.createEl("button", { text: "保存", cls: "mod-cta" });
-        save.addEventListener("click", () => {
+        const save = right.createEl("button", {
+            text: "保存",
+            cls: "mod-cta",
+            attr: { type: "button", title: "Enter" },
+        });
+        const commit = (): void => {
             this.finish({ comment: input.value, color: this.color, action: "save" });
-        });
-
-        input.addEventListener("keydown", (ev: KeyboardEvent) => {
-            if (ev.key === "Enter" && (ev.ctrlKey || ev.metaKey)) {
-                ev.preventDefault();
-                this.finish({ comment: input.value, color: this.color, action: "save" });
-            }
-        });
+        };
+        save.addEventListener("click", commit);
+        onAnnoEnterSave(input, commit);
         window.setTimeout(() => input.focus(), 0);
     }
 
@@ -1339,7 +1363,7 @@ function buildTip(s: AnnoSession): void {
     paintSwatches(colors, s);
     const input = tip.createEl("textarea", {
         cls: "fh-anno-tip-input",
-        attr: { rows: "2", placeholder: "写解释，可留空" },
+        attr: { rows: "2", placeholder: "写解释，可留空", title: "Enter 保存，Shift+Enter 换行" },
     });
     input.value = s.ann.comment;
     input.addEventListener("input", () => {
@@ -1350,12 +1374,7 @@ function buildTip(s: AnnoSession): void {
         session.dirty = input.value.trim() !== session.ann.comment || session.color !== session.ann.color;
         fitTextarea(input);
     });
-    input.addEventListener("keydown", (ev: KeyboardEvent) => {
-        if (ev.key === "Enter" && (ev.ctrlKey || ev.metaKey)) {
-            ev.preventDefault();
-            void finishSession("save");
-        }
-    });
+    onAnnoEnterSave(input, () => void finishSession("save"));
     tip.addEventListener("pointerdown", (ev) => {
         if (session) {
             session.engaged = true;
@@ -1374,7 +1393,7 @@ function buildTip(s: AnnoSession): void {
     const saveBtn = actions.createEl("button", {
         text: "保存",
         cls: "fh-anno-tip-btn mod-cta",
-        attr: { type: "button", title: "Ctrl+Enter" },
+        attr: { type: "button", title: "Enter" },
     });
     const removeBtn = actions.createEl("button", { text: "移除", cls: "fh-anno-tip-btn", attr: { type: "button" } });
     saveBtn.addEventListener("click", () => void finishSession("save"));
