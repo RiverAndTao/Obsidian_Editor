@@ -150,10 +150,13 @@ interface Boundary {
     keepSpaces: boolean;
 }
 
-function findBoundary(src: string, index: number): Boundary | null {
+/**
+ * 若 index 处是句末标点，返回标点和随后闭引号之后的位置。
+ * 小数、缩写、行首编号不算句末。扩大选区和按句换行共用这套判断。
+ */
+export function sentencePunctEnd(src: string, index: number): number | null {
     const ch = src[index];
     let after = index;
-    let keepSpaces = false;
 
     if (ch === "。" || ch === "！" || ch === "？" || ch === "．") {
         if (ch === "．") {
@@ -185,12 +188,21 @@ function findBoundary(src: string, index: number): Boundary | null {
                 after += 1;
             }
         }
-        keepSpaces = true;
     } else {
         return null;
     }
 
-    after = consumeClosers(src, after);
+    return consumeClosers(src, after);
+}
+
+function findBoundary(src: string, index: number): Boundary | null {
+    const ch = src[index];
+    const afterPunct = sentencePunctEnd(src, index);
+    if (afterPunct == null) {
+        return null;
+    }
+    let keepSpaces = ch === "." || ch === "!" || ch === "?";
+    let after = afterPunct;
     let look = after;
     while (look < src.length && isHSpace(src[look])) {
         look += 1;

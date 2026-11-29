@@ -21,6 +21,7 @@ import {
     convertSelectionToFraction,
     breakSelectionIntoSentences,
 } from "./editor-utils";
+import { extendEditorSelection, installExtendSelection, shrinkEditorSelection } from "./extend-selection-hotkey";
 import {
     ALL_TOOLBAR_BUTTONS,
     DEFAULT_SETTINGS,
@@ -233,6 +234,18 @@ export default class FormatHotkeysPlugin extends Plugin {
         });
 
         this.addCommand({
+            id: "extend-selection",
+            name: "扩大选区",
+            editorCallback: (editor: Editor) => extendEditorSelection(editor),
+        });
+
+        this.addCommand({
+            id: "shrink-selection",
+            name: "缩小选区",
+            editorCallback: (editor: Editor) => shrinkEditorSelection(editor),
+        });
+
+        this.addCommand({
             id: "add-annotation",
             name: "高亮并批注",
             editorCallback: (editor: Editor) => promptAnnotation(this.app, editor),
@@ -283,6 +296,8 @@ export default class FormatHotkeysPlugin extends Plugin {
             name: "打开 Typora 配置",
             callback: () => new TyporaConfigModal(this.app, this).open(),
         });
+
+        installExtendSelection(this);
 
         this.addSettingTab(new FormatHotkeysSettingTab(this.app, this));
 

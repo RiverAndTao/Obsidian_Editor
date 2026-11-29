@@ -104,10 +104,10 @@ const ABBREV = new Set([
     "dec",
 ]);
 const HARD_CLOSERS = new Set(["”", "’", "」", "』", "）", ")", "]", "】", "》", "*", "_"]);
-function isHSpace(ch) {
+function isHSpace$1(ch) {
     return ch === " " || ch === "\t" || ch === "\u00a0" || ch === "\u3000";
 }
-function isDigitChar(ch) {
+function isDigitChar$1(ch) {
     return (ch >= "0" && ch <= "9") || (ch >= "０" && ch <= "９");
 }
 function isLatinLetter(ch) {
@@ -116,13 +116,13 @@ function isLatinLetter(ch) {
 function isUpperLatin(ch) {
     return ch >= "A" && ch <= "Z";
 }
-function isCjk(ch) {
+function isCjk$1(ch) {
     var _a;
     const code = (_a = ch.codePointAt(0)) !== null && _a !== void 0 ? _a : 0;
     return (code >= 0x3400 && code <= 0x9fff) || (code >= 0xf900 && code <= 0xfaff);
 }
 function isSentenceStart(ch) {
-    return isUpperLatin(ch) || isCjk(ch) || "\"“‘'「『（([《".includes(ch);
+    return isUpperLatin(ch) || isCjk$1(ch) || "\"“‘'「『（([《".includes(ch);
 }
 function consumeClosers(src, index) {
     let p = index;
@@ -134,7 +134,7 @@ function consumeClosers(src, index) {
         }
         if (ch === '"' || ch === "'") {
             const next = p + 1 < src.length ? src[p + 1] : "";
-            if (next === "" || isHSpace(next) || next === "\n" || HARD_CLOSERS.has(next)) {
+            if (next === "" || isHSpace$1(next) || next === "\n" || HARD_CLOSERS.has(next)) {
                 p += 1;
                 continue;
             }
@@ -147,16 +147,16 @@ function consumeClosers(src, index) {
 function isSinglePeriodBoundary(src, index) {
     const prev = index > 0 ? src[index - 1] : "";
     const next = index + 1 < src.length ? src[index + 1] : "";
-    if (isDigitChar(prev) && isDigitChar(next)) {
+    if (isDigitChar$1(prev) && isDigitChar$1(next)) {
         return false;
     }
-    if (isDigitChar(prev)) {
+    if (isDigitChar$1(prev)) {
         let p = index - 1;
-        while (p >= 0 && isDigitChar(src[p])) {
+        while (p >= 0 && isDigitChar$1(src[p])) {
             p -= 1;
         }
         let q = p;
-        while (q >= 0 && isHSpace(src[q])) {
+        while (q >= 0 && isHSpace$1(src[q])) {
             q -= 1;
         }
         if (q < 0 || src[q] === "\n") {
@@ -172,7 +172,7 @@ function isSinglePeriodBoundary(src, index) {
         return false;
     }
     const before = src[p];
-    if (isCjk(before)) {
+    if (isCjk$1(before)) {
         return true;
     }
     if (!isLatinLetter(before)) {
@@ -191,15 +191,18 @@ function isSinglePeriodBoundary(src, index) {
     }
     return true;
 }
-function findBoundary(src, index) {
+/**
+ * 若 index 处是句末标点，返回标点和随后闭引号之后的位置。
+ * 小数、缩写、行首编号不算句末。扩大选区和按句换行共用这套判断。
+ */
+function sentencePunctEnd(src, index) {
     const ch = src[index];
     let after = index;
-    let keepSpaces = false;
     if (ch === "。" || ch === "！" || ch === "？" || ch === "．") {
         if (ch === "．") {
             const prev = index > 0 ? src[index - 1] : "";
             const next = index + 1 < src.length ? src[index + 1] : "";
-            if (isDigitChar(prev) && isDigitChar(next)) {
+            if (isDigitChar$1(prev) && isDigitChar$1(next)) {
                 return null;
             }
         }
@@ -228,14 +231,22 @@ function findBoundary(src, index) {
                 after += 1;
             }
         }
-        keepSpaces = true;
     }
     else {
         return null;
     }
-    after = consumeClosers(src, after);
+    return consumeClosers(src, after);
+}
+function findBoundary(src, index) {
+    const ch = src[index];
+    const afterPunct = sentencePunctEnd(src, index);
+    if (afterPunct == null) {
+        return null;
+    }
+    let keepSpaces = ch === "." || ch === "!" || ch === "?";
+    let after = afterPunct;
     let look = after;
-    while (look < src.length && isHSpace(src[look])) {
+    while (look < src.length && isHSpace$1(src[look])) {
         look += 1;
     }
     if (look >= src.length || src[look] === "\n") {
@@ -243,7 +254,7 @@ function findBoundary(src, index) {
     }
     if (keepSpaces) {
         if (look === after) {
-            if (!isCjk(src[look])) {
+            if (!isCjk$1(src[look])) {
                 return null;
             }
             keepSpaces = false;
@@ -267,7 +278,7 @@ function breakSentences(text) {
         }
         out += src.slice(i, boundary.afterPunct);
         let next = boundary.afterPunct;
-        while (next < src.length && isHSpace(src[next])) {
+        while (next < src.length && isHSpace$1(src[next])) {
             next += 1;
         }
         if (boundary.keepSpaces) {
@@ -913,7 +924,7 @@ function toggleWrap(editor, open, close) {
         editor.setCursor({ line: from.line, ch: from.ch + open.length });
     }
 }
-function posToOffset$1(doc, pos) {
+function posToOffset$2(doc, pos) {
     let line = 0;
     let i = 0;
     while (i < doc.length && line < pos.line) {
@@ -924,7 +935,7 @@ function posToOffset$1(doc, pos) {
     }
     return Math.min(doc.length, i + Math.max(0, pos.ch));
 }
-function offsetToPos$1(doc, offset) {
+function offsetToPos$2(doc, offset) {
     let line = 0;
     let lineStart = 0;
     const end = Math.max(0, Math.min(offset, doc.length));
@@ -946,14 +957,14 @@ function posAfterText(from, text) {
 /** 切换 Markdown 高亮 `==文字==`。再按一次取消。 */
 function toggleHighlight(editor) {
     const doc = editor.getValue();
-    const start = posToOffset$1(doc, editor.getCursor("from"));
-    const end = posToOffset$1(doc, editor.getCursor("to"));
+    const start = posToOffset$2(doc, editor.getCursor("from"));
+    const end = posToOffset$2(doc, editor.getCursor("to"));
     const edit = planHighlightEdit(doc, start, end);
     if (edit.from === edit.to && edit.insert === "") {
         return;
     }
-    const fromPos = offsetToPos$1(doc, edit.from);
-    replaceRangeOnce(editor, edit.insert, fromPos, offsetToPos$1(doc, edit.to));
+    const fromPos = offsetToPos$2(doc, edit.from);
+    replaceRangeOnce(editor, edit.insert, fromPos, offsetToPos$2(doc, edit.to));
     editor.setCursor(posAfterText(fromPos, edit.insert.slice(0, edit.cursor)));
 }
 /** 光标在正文中的偏移；落在标题标记或行首空白上时视为 0 */
@@ -1491,6 +1502,626 @@ function convertSelectionToFraction(editor) {
 /** 选中文字按句号、问号、叹号等拆成一行一句 */
 function breakSelectionIntoSentences(editor) {
     rewriteSelection(editor, breakSentences);
+}
+
+const PHRASE_BREAKS = new Set([",", ";", "，", "；", "、"]);
+const CLOSERS = new Set(["”", "’", "」", "』", "）", ")", "]", "】", "》", "*", "_", '"', "'"]);
+const END_PUNCT = new Set([".", "!", "?", "。", "！", "？", "．", "…", "⋯", "‥"]);
+const ELLIPSIS = new Set(["…", "⋯", "‥"]);
+let wordSegmenter;
+function getWordSegmenter() {
+    if (wordSegmenter !== undefined) {
+        return wordSegmenter;
+    }
+    const Ctor = Intl.Segmenter;
+    wordSegmenter = Ctor ? new Ctor("zh-CN", { granularity: "word" }) : null;
+    return wordSegmenter;
+}
+function isHSpace(ch) {
+    return ch === " " || ch === "\t" || ch === "\r" || ch === "\u00a0" || ch === "\u3000";
+}
+function isDigitChar(ch) {
+    if (!ch) {
+        return false;
+    }
+    return (ch >= "0" && ch <= "9") || (ch >= "０" && ch <= "９");
+}
+function isLatinNum(ch) {
+    if (!ch) {
+        return false;
+    }
+    const code = ch.charCodeAt(0);
+    return (code >= 48 && code <= 57) || (code >= 65 && code <= 90) || (code >= 97 && code <= 122);
+}
+function isCjk(ch) {
+    var _a;
+    if (!ch) {
+        return false;
+    }
+    const code = (_a = ch.codePointAt(0)) !== null && _a !== void 0 ? _a : 0;
+    return ((code >= 0x3400 && code <= 0x9fff) ||
+        (code >= 0xf900 && code <= 0xfaff) ||
+        (code >= 0x3040 && code <= 0x30ff) ||
+        (code >= 0xac00 && code <= 0xd7af));
+}
+function isBaseWordChar(ch) {
+    return isLatinNum(ch) || ch === "_" || isCjk(ch);
+}
+function clampIndex(doc, index) {
+    if (index < 0) {
+        return 0;
+    }
+    if (index > doc.length) {
+        return doc.length;
+    }
+    return index;
+}
+function lineBounds(doc, index) {
+    const i = clampIndex(doc, index);
+    const from = doc.lastIndexOf("\n", i - 1) + 1;
+    const nl = doc.indexOf("\n", i);
+    return { from, to: nl < 0 ? doc.length : nl };
+}
+function lineText(doc, span) {
+    let text = doc.slice(span.from, span.to);
+    if (text.endsWith("\r")) {
+        text = text.slice(0, -1);
+    }
+    return text;
+}
+function isBlankLine(line) {
+    for (let i = 0; i < line.length; i++) {
+        if (!isHSpace(line[i])) {
+            return false;
+        }
+    }
+    return true;
+}
+function indentStripped(line) {
+    return line.replace(/^[ \t]+/, "");
+}
+/** 列表、引用会带上后面的续行；标题、分隔线和表格各自成块 */
+function isOwningOpener(line) {
+    const text = indentStripped(line);
+    return /^[-*+]\s+/.test(text) || /^\d{1,3}[.)]\s+/.test(text) || /^>/.test(text);
+}
+function isStructuralLine(line) {
+    const text = indentStripped(line);
+    if (!text) {
+        return false;
+    }
+    if (isOwningOpener(line)) {
+        return true;
+    }
+    if (/^#{1,6}(\s|$)/.test(text)) {
+        return true;
+    }
+    if (/^(```|~~~)/.test(text)) {
+        return true;
+    }
+    if (/^(-{3,}|\*{3,}|_{3,})\s*$/.test(text)) {
+        return true;
+    }
+    return text.startsWith("|");
+}
+/** 光标所在段落：空行、标题、下一条列表会挡住，列表续行算在同一条里 */
+function blockRange(doc, index) {
+    const origin = lineBounds(doc, index);
+    const originText = lineText(doc, origin);
+    let from = origin.from;
+    if (!isStructuralLine(originText)) {
+        while (from > 0) {
+            const prev = lineBounds(doc, from - 1);
+            const text = lineText(doc, prev);
+            if (isBlankLine(text)) {
+                break;
+            }
+            if (isOwningOpener(text)) {
+                from = prev.from;
+                break;
+            }
+            if (isStructuralLine(text)) {
+                break;
+            }
+            from = prev.from;
+        }
+    }
+    let to = origin.to;
+    const absorbFollowing = !isStructuralLine(originText) || isOwningOpener(originText);
+    if (absorbFollowing) {
+        let cursor = origin.to;
+        while (cursor < doc.length && doc[cursor] === "\n") {
+            const nextStart = cursor + 1;
+            if (nextStart >= doc.length) {
+                break;
+            }
+            const next = lineBounds(doc, nextStart);
+            const text = lineText(doc, next);
+            if (isBlankLine(text) || isStructuralLine(text)) {
+                break;
+            }
+            to = next.to;
+            cursor = next.to;
+        }
+    }
+    return { from, to };
+}
+function trimRight(doc, span) {
+    let to = span.to;
+    while (to > span.from && (isHSpace(doc[to - 1]) || doc[to - 1] === "\n")) {
+        to -= 1;
+    }
+    return { from: span.from, to };
+}
+const LINE_MARKER = /^(?:[ \t]*(?:#{1,6}[ \t]+|>[ \t]?|[-*+][ \t]+|\d{1,3}[.)][ \t]+))/;
+function contentStart(doc, block) {
+    const lineEnd = doc.indexOf("\n", block.from);
+    const end = lineEnd < 0 || lineEnd > block.to ? block.to : lineEnd;
+    const line = lineText(doc, { from: block.from, to: end });
+    const marker = LINE_MARKER.exec(line);
+    if (!marker) {
+        return block.from;
+    }
+    return Math.min(block.to, block.from + marker[0].length);
+}
+function splitSentences(doc, block) {
+    const ranges = [];
+    let i = contentStart(doc, block);
+    while (i < block.to && isHSpace(doc[i])) {
+        i += 1;
+    }
+    let start = i;
+    while (i < block.to) {
+        const punctEnd = sentencePunctEnd(doc, i);
+        if (punctEnd != null && punctEnd > i) {
+            const end = Math.min(punctEnd, block.to);
+            if (end > start) {
+                ranges.push({ from: start, to: end });
+            }
+            i = end;
+            while (i < block.to && isHSpace(doc[i])) {
+                i += 1;
+            }
+            if (i < block.to && doc[i] === "\n") {
+                const next = i + 1;
+                if (next < block.to && doc[next] !== "\n") {
+                    i = next;
+                }
+            }
+            while (i < block.to && isHSpace(doc[i])) {
+                i += 1;
+            }
+            start = i;
+            continue;
+        }
+        i += 1;
+    }
+    if (start < block.to) {
+        const tail = trimRight(doc, { from: start, to: block.to });
+        if (tail.to > tail.from) {
+            ranges.push(tail);
+        }
+    }
+    return ranges;
+}
+function sentenceAt(doc, block, head) {
+    const sentences = splitSentences(doc, block);
+    if (sentences.length === 0) {
+        return null;
+    }
+    for (let i = 0; i < sentences.length; i++) {
+        const nextFrom = i + 1 < sentences.length ? sentences[i + 1].from : block.to + 1;
+        if (head < nextFrom) {
+            return sentences[i];
+        }
+    }
+    return sentences[sentences.length - 1];
+}
+function isPhraseBreak(doc, index) {
+    const ch = doc[index];
+    if (!PHRASE_BREAKS.has(ch)) {
+        return false;
+    }
+    if ((ch === "," || ch === "，") && isDigitChar(doc[index - 1]) && isDigitChar(doc[index + 1])) {
+        return false;
+    }
+    return true;
+}
+function stripTrailingSentencePunct(doc, start, end) {
+    let cursor = end;
+    while (cursor > start && isHSpace(doc[cursor - 1])) {
+        cursor -= 1;
+    }
+    while (cursor > start && CLOSERS.has(doc[cursor - 1])) {
+        cursor -= 1;
+    }
+    while (cursor > start && isHSpace(doc[cursor - 1])) {
+        cursor -= 1;
+    }
+    if (cursor > start && END_PUNCT.has(doc[cursor - 1])) {
+        if (ELLIPSIS.has(doc[cursor - 1])) {
+            while (cursor > start && ELLIPSIS.has(doc[cursor - 1])) {
+                cursor -= 1;
+            }
+        }
+        else {
+            const punct = doc[cursor - 1];
+            while (cursor > start && doc[cursor - 1] === punct) {
+                cursor -= 1;
+            }
+        }
+        while (cursor > start && CLOSERS.has(doc[cursor - 1])) {
+            cursor -= 1;
+        }
+    }
+    while (cursor > start && isHSpace(doc[cursor - 1])) {
+        cursor -= 1;
+    }
+    return cursor > start ? cursor : end;
+}
+function phraseAt(doc, sentence, pivot) {
+    const caret = Math.min(Math.max(pivot, sentence.from), sentence.to);
+    let start = sentence.from;
+    for (let i = sentence.from; i < caret; i++) {
+        if (isPhraseBreak(doc, i)) {
+            start = i + 1;
+        }
+    }
+    let from = start;
+    while (from < sentence.to && (isHSpace(doc[from]) || doc[from] === "\n")) {
+        from += 1;
+    }
+    let end = sentence.to;
+    let found = false;
+    for (let i = Math.min(caret, sentence.to); i < sentence.to; i++) {
+        if (isPhraseBreak(doc, i)) {
+            end = i + 1;
+            found = true;
+            break;
+        }
+    }
+    if (!found) {
+        end = stripTrailingSentencePunct(doc, from, sentence.to);
+    }
+    if (from >= end) {
+        return null;
+    }
+    if (from === sentence.from && end === sentence.to) {
+        return null;
+    }
+    return { from, to: end };
+}
+function segmentIsWord(part) {
+    if (part.isWordLike === true) {
+        return true;
+    }
+    if (part.isWordLike === false) {
+        return false;
+    }
+    return isBaseWordChar(part.segment[0]);
+}
+function wordSegments(doc, limit) {
+    const text = doc.slice(limit.from, limit.to);
+    const segmenter = getWordSegmenter();
+    const spans = [];
+    if (segmenter) {
+        for (const part of segmenter.segment(text)) {
+            if (!segmentIsWord(part) || part.segment.length === 0) {
+                continue;
+            }
+            const from = limit.from + part.index;
+            spans.push({ from, to: from + part.segment.length });
+        }
+        return spans;
+    }
+    let i = 0;
+    while (i < text.length) {
+        if (!isBaseWordChar(text[i])) {
+            i += 1;
+            continue;
+        }
+        const from = i;
+        while (i < text.length && isBaseWordChar(text[i])) {
+            i += 1;
+        }
+        spans.push({ from: limit.from + from, to: limit.from + i });
+    }
+    return spans;
+}
+function expandHyphen(doc, span, limit) {
+    let { from, to } = span;
+    const joiner = (ch) => ch === "-" || ch === "_" || ch === "'" || ch === "’";
+    while (to < limit.to && joiner(doc[to]) && isLatinNum(doc[to + 1])) {
+        to += 1;
+        while (to < limit.to && isLatinNum(doc[to])) {
+            to += 1;
+        }
+    }
+    while (from > limit.from && joiner(doc[from - 1]) && isLatinNum(doc[from - 2])) {
+        from -= 1;
+        while (from > limit.from && isLatinNum(doc[from - 1])) {
+            from -= 1;
+        }
+    }
+    return { from, to };
+}
+function wordAt(doc, limit, head) {
+    const segments = wordSegments(doc, limit);
+    if (segments.length === 0) {
+        return null;
+    }
+    for (const seg of segments) {
+        if (head >= seg.from && head < seg.to) {
+            return expandHyphen(doc, seg, limit);
+        }
+    }
+    for (const seg of segments) {
+        if (seg.to === head) {
+            return expandHyphen(doc, seg, limit);
+        }
+    }
+    let nearest = null;
+    let dist = Number.POSITIVE_INFINITY;
+    for (const seg of segments) {
+        const gap = head < seg.from ? seg.from - head : head - seg.to;
+        if (gap < dist) {
+            dist = gap;
+            nearest = seg;
+        }
+    }
+    return nearest ? expandHyphen(doc, nearest, limit) : null;
+}
+/** 选区右端是开区间，光标落在末尾时改看最后一个已选字符，避免贴着的下一个词把层级带偏 */
+function focusIndex(from, to, head) {
+    if (from === to) {
+        return head;
+    }
+    if (head > from && head < to) {
+        return head;
+    }
+    if (head <= from) {
+        return from;
+    }
+    return to - 1;
+}
+function covers(span, from, to) {
+    return span.from <= from && span.to >= to;
+}
+function sameSpan(a, b) {
+    if (!a || !b) {
+        return false;
+    }
+    return a.from === b.from && a.to === b.to;
+}
+function levelsAt(doc, head) {
+    if (!doc) {
+        return [];
+    }
+    const safe = clampIndex(doc, head);
+    const block = trimRight(doc, blockRange(doc, safe));
+    if (block.to <= block.from) {
+        return [];
+    }
+    const sentence = sentenceAt(doc, block, safe);
+    const scope = sentence && sentence.to > sentence.from ? sentence : block;
+    const wordHead = Math.min(Math.max(safe, scope.from), scope.to);
+    const word = wordAt(doc, scope, wordHead);
+    const levels = [];
+    if (word && word.to > word.from && covers(scope, word.from, word.to)) {
+        levels.push(word);
+    }
+    if (sentence && sentence.to > sentence.from) {
+        const pivot = word && word.from >= sentence.from && word.from < sentence.to ? word.from : wordHead;
+        const phrase = phraseAt(doc, sentence, pivot);
+        if (phrase && (!word || covers(phrase, word.from, word.to))) {
+            levels.push(phrase);
+        }
+        levels.push(sentence);
+    }
+    if (!sameSpan(block, sentence)) {
+        levels.push(block);
+    }
+    const unique = [];
+    for (const level of levels) {
+        const prev = unique[unique.length - 1];
+        if (prev && prev.from === level.from && prev.to === level.to) {
+            continue;
+        }
+        unique.push(level);
+    }
+    return unique;
+}
+/** 选区为空时选中单词；否则扩到刚好包住当前选区的下一层 */
+function growSelection(doc, from, to, head) {
+    const start = Math.min(from, to);
+    const end = Math.max(from, to);
+    const levels = levelsAt(doc, focusIndex(start, end, head));
+    if (start === end) {
+        for (const level of levels) {
+            if (level.to > level.from) {
+                return level;
+            }
+        }
+        return null;
+    }
+    let best = null;
+    for (const level of levels) {
+        if (covers(level, start, end) && (level.from < start || level.to > end)) {
+            if (!best || level.to - level.from < best.to - best.from) {
+                best = level;
+            }
+        }
+    }
+    return best;
+}
+/** 缩回仍包住光标、且严格落在当前选区里的最大一层 */
+function shrinkSelection(doc, from, to, head) {
+    const start = Math.min(from, to);
+    const end = Math.max(from, to);
+    if (start === end) {
+        return null;
+    }
+    const levels = levelsAt(doc, focusIndex(start, end, head));
+    let best = null;
+    for (const level of levels) {
+        const inside = level.from >= start && level.to <= end && (level.from > start || level.to < end);
+        if (!inside || level.to <= level.from) {
+            continue;
+        }
+        if (!best || level.to - level.from > best.to - best.from) {
+            best = level;
+        }
+    }
+    return best;
+}
+
+function posToOffset$1(doc, pos) {
+    let line = 0;
+    let i = 0;
+    while (i < doc.length && line < pos.line) {
+        if (doc.charCodeAt(i) === 10) {
+            line += 1;
+        }
+        i += 1;
+    }
+    return Math.min(doc.length, i + Math.max(0, pos.ch));
+}
+function offsetToPos$1(doc, offset) {
+    let line = 0;
+    let lineStart = 0;
+    const end = Math.max(0, Math.min(offset, doc.length));
+    for (let i = 0; i < end; i++) {
+        if (doc.charCodeAt(i) === 10) {
+            line += 1;
+            lineStart = i + 1;
+        }
+    }
+    return { line, ch: end - lineStart };
+}
+function applySpan(editor, doc, span) {
+    const anchor = offsetToPos$1(doc, span.from);
+    const head = offsetToPos$1(doc, span.to);
+    editor.setSelection(anchor, head);
+    editor.scrollIntoView({ from: anchor, to: head }, false);
+}
+function extendEditorSelection(editor) {
+    const doc = editor.getValue();
+    const anchor = posToOffset$1(doc, editor.getCursor("anchor"));
+    const head = posToOffset$1(doc, editor.getCursor("head"));
+    const next = growSelection(doc, Math.min(anchor, head), Math.max(anchor, head), head);
+    if (!next) {
+        return;
+    }
+    applySpan(editor, doc, next);
+}
+function shrinkEditorSelection(editor) {
+    const doc = editor.getValue();
+    const headPos = editor.getCursor("head");
+    const anchor = posToOffset$1(doc, editor.getCursor("anchor"));
+    const head = posToOffset$1(doc, headPos);
+    const from = Math.min(anchor, head);
+    const to = Math.max(anchor, head);
+    if (from === to) {
+        return;
+    }
+    const next = shrinkSelection(doc, from, to, head);
+    if (!next) {
+        editor.setCursor(headPos);
+        return;
+    }
+    applySpan(editor, doc, next);
+}
+function isExtendChord(evt) {
+    if (evt.altKey || evt.isComposing) {
+        return false;
+    }
+    if ((evt.key || "").toLowerCase() !== "w") {
+        return false;
+    }
+    if (ObsidianApi.Platform.isMacOS) {
+        return evt.metaKey && !evt.ctrlKey;
+    }
+    return evt.ctrlKey && !evt.metaKey;
+}
+function editorForChord(view, evt) {
+    var _a;
+    if (view.getMode() !== "source") {
+        return null;
+    }
+    const editor = view.editor;
+    if (!editor) {
+        return null;
+    }
+    if (editor.hasFocus()) {
+        return editor;
+    }
+    const target = evt.target;
+    if (!(target instanceof Node)) {
+        return null;
+    }
+    const dom = editor.cm;
+    const root = (_a = dom === null || dom === void 0 ? void 0 : dom.contentDOM) !== null && _a !== void 0 ? _a : dom === null || dom === void 0 ? void 0 : dom.dom;
+    return root && root.contains(target) ? editor : null;
+}
+function markdownScope(view) {
+    var _a, _b;
+    const scoped = view;
+    return (_b = (_a = scoped.initialScope) !== null && _a !== void 0 ? _a : scoped.scope) !== null && _b !== void 0 ? _b : null;
+}
+/**
+ * 挂到 Markdown 视图的快捷键层上，比「关闭当前标签」更早接到 Ctrl+W。
+ * 只有源码编辑器正获得焦点时才接管。
+ */
+function installExtendSelection(plugin) {
+    const seen = new WeakSet();
+    const handlers = [];
+    const bindView = (view) => {
+        const scope = markdownScope(view);
+        if (!scope || seen.has(scope)) {
+            return;
+        }
+        seen.add(scope);
+        const register = scope.register.bind(scope);
+        const handler = register(null, null, (evt) => {
+            if (!isExtendChord(evt)) {
+                return;
+            }
+            const editor = editorForChord(view, evt);
+            if (!editor) {
+                return;
+            }
+            try {
+                if (evt.shiftKey) {
+                    shrinkEditorSelection(editor);
+                }
+                else {
+                    extendEditorSelection(editor);
+                }
+            }
+            catch (error) {
+                console.error("Format Hotkeys: 扩大选区失败", error);
+                return;
+            }
+            return false;
+        });
+        handlers.push({ scope, handler });
+    };
+    const bindAll = () => {
+        plugin.app.workspace.iterateAllLeaves((leaf) => {
+            if (leaf.view instanceof ObsidianApi.MarkdownView) {
+                bindView(leaf.view);
+            }
+        });
+    };
+    plugin.registerEvent(plugin.app.workspace.on("layout-change", bindAll));
+    plugin.registerEvent(plugin.app.workspace.on("active-leaf-change", bindAll));
+    plugin.app.workspace.onLayoutReady(bindAll);
+    bindAll();
+    plugin.register(() => {
+        for (const item of handlers) {
+            item.scope.unregister(item.handler);
+        }
+    });
 }
 
 const DEFAULT_ANNO_PALETTE = [
@@ -8052,6 +8683,16 @@ class FormatHotkeysPlugin extends ObsidianApi.Plugin {
                 editorCallback: (editor) => breakSelectionIntoSentences(editor),
             });
             this.addCommand({
+                id: "extend-selection",
+                name: "扩大选区",
+                editorCallback: (editor) => extendEditorSelection(editor),
+            });
+            this.addCommand({
+                id: "shrink-selection",
+                name: "缩小选区",
+                editorCallback: (editor) => shrinkEditorSelection(editor),
+            });
+            this.addCommand({
                 id: "add-annotation",
                 name: "高亮并批注",
                 editorCallback: (editor) => promptAnnotation(this.app, editor),
@@ -8099,6 +8740,7 @@ class FormatHotkeysPlugin extends ObsidianApi.Plugin {
                 name: "打开 Typora 配置",
                 callback: () => new TyporaConfigModal(this.app, this).open(),
             });
+            installExtendSelection(this);
             this.addSettingTab(new FormatHotkeysSettingTab(this.app, this));
             this.registerEditorExtension(createAsmHighlightExtension());
             this.registerEditorExtension(createCppHighlightExtension());
