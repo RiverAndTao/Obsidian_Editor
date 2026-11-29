@@ -1,5 +1,6 @@
 import { RangeSetBuilder, type Extension } from "@codemirror/state";
 import { Decoration, type DecorationSet, EditorView, ViewPlugin, type ViewUpdate } from "@codemirror/view";
+import { gripEdges, lineFragments } from "./annotation-edges";
 import { Editor, MarkdownView, Menu, Modal, Notice, Plugin, type App } from "obsidian";
 import {
     cloneAnnoPalette,
@@ -1061,7 +1062,7 @@ function boxesBetween(view: EditorView, from: number, to: number): Box[] {
         }
         boxes.push({ left: rect.left, right: rect.right, top: rect.top, bottom: rect.bottom });
     }
-    return boxes;
+    return lineFragments(boxes);
 }
 
 function nearestBox(boxes: Box[], y: number): Box {
@@ -1096,11 +1097,18 @@ function anchorBox(): Box | null {
     if (!session.host.isConnected) {
         return null;
     }
-    const rect = session.host.getBoundingClientRect();
-    if (rect.width < 0.5 && rect.height < 0.5) {
-        return null;
+    const rects = lineFragments(
+        Array.from(session.host.getClientRects()).map((rect) => ({
+            left: rect.left,
+            right: rect.right,
+            top: rect.top,
+            bottom: rect.bottom,
+        }))
+    );
+    if (rects.length) {
+        return nearestBox(rects, session.pointerY);
     }
-    return { left: rect.left, right: rect.right, top: rect.top, bottom: rect.bottom };
+    return null;
 }
 
 function placeTip(tip: HTMLElement, box: Box): void {
@@ -1171,22 +1179,20 @@ function placeGripElement(el: HTMLElement, box: Box | null, edge: "start" | "end
         el.style.display = "none";
         return;
     }
-    const raw = box.bottom - box.top;
-    if (raw < 1) {
+    const height = box.bottom - box.top;
+    if (height < 1) {
         el.style.display = "none";
         return;
     }
-    const height = Math.max(16, raw);
     const line = 3;
     const boundary = edge === "start" ? box.left : Math.max(box.left, box.right);
-    // 整条线放在高亮外侧，贴着边缘，避免被正文盖住后只看见结尾
+    // 整条线贴着这一行的边缘，高度就是这一行，不向下一行延伸
     const x = edge === "start" ? boundary - line : boundary;
-    const y = box.top - (height - raw) / 2;
     el.style.display = "block";
     el.style.width = `${line}px`;
     el.style.height = `${Math.round(height)}px`;
     el.style.left = `${Math.round(x)}px`;
-    el.style.top = `${Math.round(y)}px`;
+    el.style.top = `${Math.round(box.top)}px`;
 }
 
 function pushRects(rects: Box[], node: HTMLElement): void {
@@ -1199,8 +1205,8 @@ function pushRects(rects: Box[], node: HTMLElement): void {
 }
 
 /**
- * 直接量悬停的高亮色块。开头用第一行的左缘，结尾用最后一行的右缘。
- * 不要用光标坐标：它会把两端都落到词尾，看起来像两个紫色光标。
+ * 量高亮色块自己的每一行。起点贴第一行左缘，终点贴最后一行右缘。
+ * 换行后终点常常跑到起点左边，这不是测量失败，不能改用包住两行的外框。
  */
 function highlightEdges(cm: EditorView, ann: AnnotationSpan, host: HTMLElement): { start: Box; end: Box } | null {
     const nodes: HTMLElement[] = [];
@@ -1221,14 +1227,6 @@ function highlightEdges(cm: EditorView, ann: AnnotationSpan, host: HTMLElement):
             if (node.getAttribute("data-fh-id") !== id) {
                 return;
             }
-            try {
-                const pos = cm.posAtDOM(node, 0);
-                if (pos < ann.innerFrom || pos >= ann.innerTo) {
-                    return;
-                }
-            } catch {
-                return;
-            }
             add(node);
         });
     }
@@ -1236,44 +1234,7 @@ function highlightEdges(cm: EditorView, ann: AnnotationSpan, host: HTMLElement):
     for (const node of nodes) {
         pushRects(rects, node);
     }
-    if (!rects.length && host.isConnected) {
-        const rect = host.getBoundingClientRect();
-        if (rect.width >= 1 && rect.height >= 1) {
-            rects.push({ left: rect.left, right: rect.right, top: rect.top, bottom: rect.bottom });
-        }
-    }
-    if (!rects.length) {
-        return null;
-    }
-    rects.sort((a, b) => a.top - b.top || a.left - b.left);
-    const firstLine = rects[0].top;
-    const lastLine = rects[rects.length - 1].top;
-    const head = rects.filter((rect) => Math.abs(rect.top - firstLine) < 4);
-    const tail = rects.filter((rect) => Math.abs(rect.top - lastLine) < 4);
-    let startX = Math.min(...head.map((rect) => rect.left));
-    let endX = Math.max(...tail.map((rect) => rect.right));
-    let startTop = Math.min(...head.map((rect) => rect.top));
-    let startBottom = Math.max(...head.map((rect) => rect.bottom));
-    let endTop = Math.min(...tail.map((rect) => rect.top));
-    let endBottom = Math.max(...tail.map((rect) => rect.bottom));
-    if (host.isConnected) {
-        const box = host.getBoundingClientRect();
-        if (box.width > 12 && endX - startX < Math.min(12, box.width * 0.5)) {
-            startX = box.left;
-            endX = box.right;
-            startTop = box.top;
-            startBottom = box.bottom;
-            endTop = box.top;
-            endBottom = box.bottom;
-        }
-    }
-    if (endX - startX < 2) {
-        return null;
-    }
-    return {
-        start: { left: startX, right: startX, top: startTop, bottom: startBottom },
-        end: { left: endX, right: endX, top: endTop, bottom: endBottom },
-    };
+    return gripEdges(rects);
 }
 
 function caretEdge(view: EditorView, pos: number, edge: "start" | "end"): Box | null {

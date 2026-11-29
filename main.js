@@ -3145,6 +3145,67 @@ class FormatHotkeysSettingTab extends ObsidianApi.PluginSettingTab {
     }
 }
 
+/** 高亮两端的紫色光标：每一端只占它所在的那一行，不把换行后的整块外框拉进来。 */
+function heightOf(box) {
+    return box.bottom - box.top;
+}
+/**
+ * 丢掉包住好几行的外框。换行后的 span 有时会混进一个从第一行顶到最后一行底的矩形，
+ * 用它来画光标就会又偏又有两行高。
+ */
+function lineFragments(rects) {
+    const usable = rects.filter((rect) => rect.right - rect.left >= 0.5 && heightOf(rect) >= 1);
+    if (usable.length <= 1) {
+        return usable;
+    }
+    const heights = usable.map(heightOf).sort((a, b) => a - b);
+    const typical = heights[Math.floor((heights.length - 1) / 2)];
+    const lines = usable.filter((rect) => heightOf(rect) <= typical * 1.65);
+    return lines.length ? lines : usable;
+}
+function edgeOf(rects, edge) {
+    const top = Math.min(...rects.map((rect) => rect.top));
+    const heights = rects.map(heightOf).sort((a, b) => a - b);
+    const bottom = top + heights[Math.floor((heights.length - 1) / 2)];
+    if (edge === "start") {
+        const left = Math.min(...rects.map((rect) => rect.left));
+        return { left, right: left, top, bottom };
+    }
+    const right = Math.max(...rects.map((rect) => rect.right));
+    return { left: right, right, top, bottom };
+}
+/** 第一行的左缘是起点，最后一行的右缘是终点。终点在起点左边是正常换行，不能当成测量失败。 */
+function gripEdges(rects) {
+    const parts = lineFragments(rects);
+    if (!parts.length) {
+        return null;
+    }
+    const sorted = [...parts].sort((a, b) => a.top - b.top || a.left - b.left);
+    const lines = [];
+    for (const rect of sorted) {
+        const mid = (rect.top + rect.bottom) / 2;
+        const group = lines[lines.length - 1];
+        if (!group) {
+            lines.push([rect]);
+            continue;
+        }
+        const band = group.reduce((sum, item) => sum + (item.top + item.bottom) / 2, 0) / group.length;
+        const bandH = Math.max(...group.map(heightOf));
+        if (Math.abs(mid - band) <= Math.max(4, bandH * 0.45)) {
+            group.push(rect);
+        }
+        else {
+            lines.push([rect]);
+        }
+    }
+    const start = edgeOf(lines[0], "start");
+    const end = edgeOf(lines[lines.length - 1], "end");
+    if (lines.length === 1 && end.right - start.left < 2) {
+        return null;
+    }
+    return { start, end };
+}
+
 /** 高亮范围拖动用的纯偏移计算。文档坐标含 span 标签，展开坐标是拿掉这一对标签之后的位置。 */
 function openLen(ann) {
     return ann.innerFrom - ann.from;
@@ -4193,7 +4254,7 @@ function boxesBetween(view, from, to) {
         }
         boxes.push({ left: rect.left, right: rect.right, top: rect.top, bottom: rect.bottom });
     }
-    return boxes;
+    return lineFragments(boxes);
 }
 function nearestBox(boxes, y) {
     let best = boxes[0];
@@ -4226,11 +4287,16 @@ function anchorBox() {
     if (!session.host.isConnected) {
         return null;
     }
-    const rect = session.host.getBoundingClientRect();
-    if (rect.width < 0.5 && rect.height < 0.5) {
-        return null;
+    const rects = lineFragments(Array.from(session.host.getClientRects()).map((rect) => ({
+        left: rect.left,
+        right: rect.right,
+        top: rect.top,
+        bottom: rect.bottom,
+    })));
+    if (rects.length) {
+        return nearestBox(rects, session.pointerY);
     }
-    return { left: rect.left, right: rect.right, top: rect.top, bottom: rect.bottom };
+    return null;
 }
 function placeTip(tip, box) {
     var _a;
@@ -4299,22 +4365,20 @@ function placeGripElement(el, box, edge) {
         el.style.display = "none";
         return;
     }
-    const raw = box.bottom - box.top;
-    if (raw < 1) {
+    const height = box.bottom - box.top;
+    if (height < 1) {
         el.style.display = "none";
         return;
     }
-    const height = Math.max(16, raw);
     const line = 3;
     const boundary = edge === "start" ? box.left : Math.max(box.left, box.right);
-    // 整条线放在高亮外侧，贴着边缘，避免被正文盖住后只看见结尾
+    // 整条线贴着这一行的边缘，高度就是这一行，不向下一行延伸
     const x = edge === "start" ? boundary - line : boundary;
-    const y = box.top - (height - raw) / 2;
     el.style.display = "block";
     el.style.width = `${line}px`;
     el.style.height = `${Math.round(height)}px`;
     el.style.left = `${Math.round(x)}px`;
-    el.style.top = `${Math.round(y)}px`;
+    el.style.top = `${Math.round(box.top)}px`;
 }
 function pushRects(rects, node) {
     for (const rect of Array.from(node.getClientRects())) {
@@ -4325,8 +4389,8 @@ function pushRects(rects, node) {
     }
 }
 /**
- * 直接量悬停的高亮色块。开头用第一行的左缘，结尾用最后一行的右缘。
- * 不要用光标坐标：它会把两端都落到词尾，看起来像两个紫色光标。
+ * 量高亮色块自己的每一行。起点贴第一行左缘，终点贴最后一行右缘。
+ * 换行后终点常常跑到起点左边，这不是测量失败，不能改用包住两行的外框。
  */
 function highlightEdges(cm, ann, host) {
     const nodes = [];
@@ -4347,15 +4411,6 @@ function highlightEdges(cm, ann, host) {
             if (node.getAttribute("data-fh-id") !== id) {
                 return;
             }
-            try {
-                const pos = cm.posAtDOM(node, 0);
-                if (pos < ann.innerFrom || pos >= ann.innerTo) {
-                    return;
-                }
-            }
-            catch (_a) {
-                return;
-            }
             add(node);
         });
     }
@@ -4363,44 +4418,7 @@ function highlightEdges(cm, ann, host) {
     for (const node of nodes) {
         pushRects(rects, node);
     }
-    if (!rects.length && host.isConnected) {
-        const rect = host.getBoundingClientRect();
-        if (rect.width >= 1 && rect.height >= 1) {
-            rects.push({ left: rect.left, right: rect.right, top: rect.top, bottom: rect.bottom });
-        }
-    }
-    if (!rects.length) {
-        return null;
-    }
-    rects.sort((a, b) => a.top - b.top || a.left - b.left);
-    const firstLine = rects[0].top;
-    const lastLine = rects[rects.length - 1].top;
-    const head = rects.filter((rect) => Math.abs(rect.top - firstLine) < 4);
-    const tail = rects.filter((rect) => Math.abs(rect.top - lastLine) < 4);
-    let startX = Math.min(...head.map((rect) => rect.left));
-    let endX = Math.max(...tail.map((rect) => rect.right));
-    let startTop = Math.min(...head.map((rect) => rect.top));
-    let startBottom = Math.max(...head.map((rect) => rect.bottom));
-    let endTop = Math.min(...tail.map((rect) => rect.top));
-    let endBottom = Math.max(...tail.map((rect) => rect.bottom));
-    if (host.isConnected) {
-        const box = host.getBoundingClientRect();
-        if (box.width > 12 && endX - startX < Math.min(12, box.width * 0.5)) {
-            startX = box.left;
-            endX = box.right;
-            startTop = box.top;
-            startBottom = box.bottom;
-            endTop = box.top;
-            endBottom = box.bottom;
-        }
-    }
-    if (endX - startX < 2) {
-        return null;
-    }
-    return {
-        start: { left: startX, right: startX, top: startTop, bottom: startBottom },
-        end: { left: endX, right: endX, top: endTop, bottom: endBottom },
-    };
+    return gripEdges(rects);
 }
 function caretEdge(view, pos, edge) {
     const caret = caretBox(view, pos, edge === "start" ? 1 : -1);
