@@ -3566,7 +3566,7 @@ class AnnotationModal extends ObsidianApi.Modal {
         contentEl.addClass("fh-anno-modal");
         titleEl.setText(this.titleText);
         contentEl.createEl("p", {
-            text: "高亮会留在原文上。写下解释后，鼠标在高亮上停一会儿才会显示，移开就收起；点进去即可修改。源码模式里，高亮开头和结尾各有一条紫线，可以分别拖动调整范围。解释可以留空，只保留高亮。",
+            text: "高亮会留在原文上。注释写在批注框里，可以留空，只保留高亮。鼠标在高亮上停一会儿会弹出批注框，移开就收起；点进去即可修改。源码模式里，高亮开头和结尾各有一条紫线，可以分别拖动调整范围。",
             cls: "fh-anno-modal-desc",
         });
         const colors = contentEl.createDiv({ cls: "fh-anno-colors" });
@@ -3673,54 +3673,73 @@ function replaceSpan(editor, ann, next) {
 function placeCursor(editor, offset) {
     editor.setCursor(offsetToPos(editor.getValue(), offset));
 }
-/** 选中文字直接高亮，不打开窗口。光标或选区已在高亮内时取消这一段。 */
-function promptAnnotation(_app, editor) {
+/** 选中文字直接高亮，并打开批注框。光标或选区已在高亮内时取消这一段。 */
+function promptAnnotation(app, editor) {
+    void runPromptAnnotation(app, editor);
+}
+function runPromptAnnotation(app, editor) {
     var _a;
-    const doc = editor.getValue();
-    const rawFrom = posToOffset(doc, editor.getCursor("from"));
-    const rawTo = posToOffset(doc, editor.getCursor("to"));
-    const from = Math.min(rawFrom, rawTo);
-    const to = Math.max(rawFrom, rawTo);
-    const hit = annotationTouching(doc, from, to);
-    if (hit && from >= hit.innerFrom && to <= hit.innerTo) {
-        const target = (_a = resolveAnnotation(doc, hit)) !== null && _a !== void 0 ? _a : hit;
-        if (!doc.slice(target.from, target.to).startsWith("<span")) {
-            new ObsidianApi.Notice("批注位置已变化，请重试");
+    return __awaiter(this, void 0, void 0, function* () {
+        if (session === null || session === void 0 ? void 0 : session.resize) {
+            endResize(true);
+        }
+        if (session) {
+            yield finishSession("save-if-dirty");
+        }
+        let doc;
+        try {
+            doc = editor.getValue();
+        }
+        catch (_b) {
             return;
         }
-        const openLen = target.innerFrom - target.from;
-        const cursor = from === to ? from : to;
-        editor.replaceRange(target.inner, offsetToPos(doc, target.from), offsetToPos(doc, target.to));
-        const shifted = cursor >= target.innerFrom && cursor <= target.innerTo ? cursor - openLen : target.from;
-        const clamped = Math.max(target.from, Math.min(shifted, target.from + target.inner.length));
-        placeCursor(editor, clamped);
-        return;
-    }
-    if (from === to) {
-        new ObsidianApi.Notice("请先选中要高亮的文字");
-        return;
-    }
-    if (hit) {
-        new ObsidianApi.Notice("选区与已有批注重叠");
-        return;
-    }
-    if (fenceRanges$1(doc).some(([a, b]) => from < b && to > a)) {
-        new ObsidianApi.Notice("代码块里不能添加批注");
-        return;
-    }
-    const selected = doc.slice(from, to);
-    if (!selected.trim()) {
-        new ObsidianApi.Notice("请先选中要高亮的文字");
-        return;
-    }
-    if (/<\/?span\b/i.test(selected)) {
-        new ObsidianApi.Notice("选区里已有 span 标签，请换一段文字");
-        return;
-    }
-    const built = buildAnnotation(selected, fallbackColor(), "", createId(doc));
-    editor.replaceRange(built, offsetToPos(doc, from), offsetToPos(doc, to));
-    const innerEnd = built.indexOf(">") + 1 + selected.length;
-    placeCursor(editor, from + innerEnd);
+        const rawFrom = posToOffset(doc, editor.getCursor("from"));
+        const rawTo = posToOffset(doc, editor.getCursor("to"));
+        const from = Math.min(rawFrom, rawTo);
+        const to = Math.max(rawFrom, rawTo);
+        const hit = annotationTouching(doc, from, to);
+        if (hit && from >= hit.innerFrom && to <= hit.innerTo) {
+            const target = (_a = resolveAnnotation(doc, hit)) !== null && _a !== void 0 ? _a : hit;
+            if (!doc.slice(target.from, target.to).startsWith("<span")) {
+                new ObsidianApi.Notice("批注位置已变化，请重试");
+                return;
+            }
+            const openLen = target.innerFrom - target.from;
+            const cursor = from === to ? from : to;
+            editor.replaceRange(target.inner, offsetToPos(doc, target.from), offsetToPos(doc, target.to));
+            const shifted = cursor >= target.innerFrom && cursor <= target.innerTo ? cursor - openLen : target.from;
+            const clamped = Math.max(target.from, Math.min(shifted, target.from + target.inner.length));
+            placeCursor(editor, clamped);
+            return;
+        }
+        if (from === to) {
+            new ObsidianApi.Notice("请先选中要高亮的文字");
+            return;
+        }
+        if (hit) {
+            new ObsidianApi.Notice("选区与已有批注重叠");
+            return;
+        }
+        if (fenceRanges$1(doc).some(([a, b]) => from < b && to > a)) {
+            new ObsidianApi.Notice("代码块里不能添加批注");
+            return;
+        }
+        const selected = doc.slice(from, to);
+        if (!selected.trim()) {
+            new ObsidianApi.Notice("请先选中要高亮的文字");
+            return;
+        }
+        if (/<\/?span\b/i.test(selected)) {
+            new ObsidianApi.Notice("选区里已有 span 标签，请换一段文字");
+            return;
+        }
+        const id = createId(doc);
+        const built = buildAnnotation(selected, fallbackColor(), "", id);
+        editor.replaceRange(built, offsetToPos(doc, from), offsetToPos(doc, to));
+        const innerEnd = built.indexOf(">") + 1 + selected.length;
+        placeCursor(editor, from + innerEnd);
+        openCommentAfterHighlight(app, editor, id);
+    });
 }
 function editAnnotation(app, editor, ann) {
     var _a;
@@ -3889,6 +3908,8 @@ let saving = false;
 let showTimer = null;
 let showHost = null;
 let showPointerY = 0;
+/** 刚高亮完要打开的批注框。用户关掉或另一次打开时作废尚未完成的重试 */
+let commentOpenToken = 0;
 function clampNum(n, min, max) {
     return Math.max(min, Math.min(max, n));
 }
@@ -4506,7 +4527,7 @@ function buildTip(s) {
     paintSwatches(colors, s);
     const input = tip.createEl("textarea", {
         cls: "fh-anno-tip-input",
-        attr: { rows: "2", placeholder: "写解释，可留空", title: "Enter 保存，Shift+Enter 换行" },
+        attr: { rows: "2", placeholder: "写注释，可留空", title: "Enter 保存，Shift+Enter 换行" },
     });
     input.value = s.ann.comment;
     input.addEventListener("input", () => {
@@ -4516,6 +4537,13 @@ function buildTip(s) {
         session.engaged = true;
         session.dirty = input.value.trim() !== session.ann.comment || session.color !== session.ann.color;
         fitTextarea(input);
+    });
+    input.addEventListener("pointerdown", () => {
+        if (session) {
+            session.engaged = true;
+            cancelHide();
+        }
+        window.setTimeout(() => input.focus(), 0);
     });
     onAnnoEnterSave(input, () => void finishSession("save"));
     tip.addEventListener("pointerdown", (ev) => {
@@ -4621,13 +4649,215 @@ function adopt(hit, host, pointerY) {
         resize: null,
     };
     session = next;
-    if (hit.ann.comment.trim()) {
-        buildTip(next);
-    }
+    buildTip(next);
     if (hit.cm && hit.md.getMode() === "source") {
         buildGrips(next);
     }
     placeAll();
+}
+function editorMarkdownView(app, editor) {
+    const cm = cmOf(editor);
+    let found = null;
+    app.workspace.iterateAllLeaves((leaf) => {
+        if (found) {
+            return;
+        }
+        const view = leaf.view;
+        if (!(view instanceof ObsidianApi.MarkdownView)) {
+            return;
+        }
+        if (view.editor === editor || (cm !== null && cmOf(view.editor) === cm)) {
+            found = view;
+        }
+    });
+    if (found) {
+        return found;
+    }
+    const active = app.workspace.getActiveViewOfType(ObsidianApi.MarkdownView);
+    if (!active || active.getMode() !== "source") {
+        return null;
+    }
+    if (active.editor === editor || (cm !== null && cmOf(active.editor) === cm)) {
+        return active;
+    }
+    return null;
+}
+function hostForAnnotation(cm, ann) {
+    const id = ann.id.trim();
+    if (!id) {
+        return null;
+    }
+    const nodes = cm.contentDOM.querySelectorAll(".fh-anno");
+    for (const node of Array.from(nodes)) {
+        if (node.getAttribute("data-fh-id") === id) {
+            return node;
+        }
+    }
+    return null;
+}
+function focusAnnoInput(input) {
+    const active = document.activeElement;
+    if (active instanceof HTMLElement && active !== input) {
+        active.blur();
+    }
+    input.focus();
+    const end = input.value.length;
+    try {
+        input.setSelectionRange(end, end);
+    }
+    catch (_a) {
+        // 输入框还没排好版时，选区可能设不上
+    }
+}
+/** 编辑器会在命令结束后把焦点抢回去，短时间内拉回批注框，中文输入法才能打在注释里 */
+function holdAnnoFocus(input, token) {
+    const until = Date.now() + 420;
+    const pull = () => {
+        var _a;
+        if (Date.now() > until || token !== commentOpenToken || !session || session.textarea !== input) {
+            return;
+        }
+        if (document.activeElement === input) {
+            return;
+        }
+        const active = document.activeElement;
+        if (active instanceof Node && ((_a = session.tip) === null || _a === void 0 ? void 0 : _a.contains(active))) {
+            return;
+        }
+        focusAnnoInput(input);
+    };
+    pull();
+    window.requestAnimationFrame(pull);
+    window.setTimeout(pull, 30);
+    window.setTimeout(pull, 80);
+    window.setTimeout(pull, 160);
+    window.setTimeout(pull, 280);
+    window.setTimeout(pull, 400);
+}
+function mountCommentEditor(app, editor, id) {
+    var _a;
+    const md = editorMarkdownView(app, editor);
+    const cm = (_a = cmOf(editor)) !== null && _a !== void 0 ? _a : (md ? cmOf(md.editor) : null);
+    if (!md || !cm) {
+        return false;
+    }
+    let doc = "";
+    try {
+        doc = md.editor.getValue();
+    }
+    catch (_b) {
+        return false;
+    }
+    const ann = findAnnotations(doc).find((item) => item.id === id);
+    if (!ann) {
+        return false;
+    }
+    const host = hostForAnnotation(cm, ann);
+    if (!host) {
+        return false;
+    }
+    const rect = host.getBoundingClientRect();
+    if (rect.width < 1 && rect.height < 1) {
+        return false;
+    }
+    if (session && session.ann.id !== id) {
+        closeSession();
+    }
+    if (!session || session.ann.id !== id) {
+        const next = {
+            host,
+            md,
+            cm,
+            ann,
+            doc,
+            pointerY: rect.top + Math.min(12, rect.height / 2),
+            tip: null,
+            bridge: null,
+            textarea: null,
+            grips: [],
+            previews: [],
+            color: ann.color,
+            engaged: true,
+            dirty: false,
+            applying: false,
+            hideTimer: null,
+            resize: null,
+        };
+        session = next;
+        buildTip(next);
+        if (md.getMode() === "source") {
+            buildGrips(next);
+        }
+    }
+    else {
+        session.host = host;
+        session.md = md;
+        session.cm = cm;
+        session.ann = ann;
+        session.doc = doc;
+        session.engaged = true;
+        if (!session.tip) {
+            buildTip(session);
+        }
+        if (md.getMode() === "source" && session.grips.length === 0) {
+            buildGrips(session);
+        }
+    }
+    placeAll();
+    const tip = session === null || session === void 0 ? void 0 : session.tip;
+    const input = session === null || session === void 0 ? void 0 : session.textarea;
+    if (!tip || !input || tip.style.visibility !== "visible") {
+        return false;
+    }
+    holdAnnoFocus(input, commentOpenToken);
+    return true;
+}
+function openCommentAfterHighlight(app, editor, id) {
+    cancelShow();
+    const token = ++commentOpenToken;
+    const attempt = (left) => {
+        if (token !== commentOpenToken) {
+            return;
+        }
+        if (mountCommentEditor(app, editor, id)) {
+            return;
+        }
+        if (left > 0) {
+            window.setTimeout(() => attempt(left - 1), 32);
+            return;
+        }
+        if ((session === null || session === void 0 ? void 0 : session.ann.id) === id && session.tip && session.textarea) {
+            session.tip.style.visibility = "visible";
+            if (!session.tip.style.left) {
+                session.tip.style.left = "24px";
+                session.tip.style.top = "24px";
+            }
+            holdAnnoFocus(session.textarea, token);
+            return;
+        }
+        void editCommentById(app, editor, id);
+    };
+    attempt(8);
+}
+/** 悬浮框没挂上时仍打开输入窗口，避免高亮之后没法写注释 */
+function editCommentById(app, editor, id) {
+    return __awaiter(this, void 0, void 0, function* () {
+        let doc = "";
+        try {
+            doc = editor.getValue();
+        }
+        catch (_a) {
+            return;
+        }
+        const ann = findAnnotations(doc).find((item) => item.id === id);
+        if (!ann || ((session === null || session === void 0 ? void 0 : session.ann.id) === id && session.textarea)) {
+            return;
+        }
+        if (session) {
+            closeSession();
+        }
+        yield editAnnotation(app, editor, ann);
+    });
 }
 function openFromHost(host, pointerY) {
     var _a;
@@ -4878,6 +5108,7 @@ function finishSession(mode) {
         if (!current || saving) {
             return;
         }
+        commentOpenToken++;
         const ann = current.ann;
         const md = current.md;
         const color = current.color;
@@ -5000,6 +5231,7 @@ function onPointerDown(ev) {
         void finishSession("save-if-dirty");
         return;
     }
+    commentOpenToken++;
     closeSession();
 }
 function onKeyDown(ev) {
@@ -5008,6 +5240,7 @@ function onKeyDown(ev) {
     }
     ev.preventDefault();
     ev.stopPropagation();
+    commentOpenToken++;
     closeSession();
 }
 function rectOnRow(rect, y) {

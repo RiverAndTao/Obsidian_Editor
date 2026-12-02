@@ -1506,7 +1506,7 @@ body.typora-mode-active .markdown-source-view.mod-cm6
     max-width: 100%;
 }
 
-/* 高亮批注：源码里藏起标签，正文只留底色。有解释时悬停弹出，不加下方点线 */
+/* 高亮批注：源码里藏起标签，正文只留底色。悬停弹出批注框，不加下方点线 */
 :is(.markdown-source-view, .markdown-preview-view, .markdown-rendered) .fh-anno {
     background-color: var(--fh-anno-yellow);
     color: inherit;
@@ -1543,6 +1543,9 @@ body.typora-mode-active .markdown-source-view.mod-cm6
 .fh-anno-tip {
     position: fixed;
     z-index: 10000;
+    pointer-events: auto;
+    user-select: text;
+    -webkit-user-select: text;
     min-width: 220px;
     max-width: min(360px, calc(100vw - 16px));
     padding: 8px 10px;
@@ -1608,6 +1611,9 @@ body.typora-mode-active .markdown-source-view.mod-cm6
     display: block;
     width: 100%;
     box-sizing: border-box;
+    pointer-events: auto;
+    user-select: text;
+    -webkit-user-select: text;
     min-height: 52px;
     max-height: 220px;
     margin: 0;

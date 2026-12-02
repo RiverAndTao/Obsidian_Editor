@@ -21,8 +21,8 @@ import {
  * 选区高亮 + 悬停批注。
  * 写法放在笔记正文里，阅读视图和源码模式都能看到：
  * <span class="fh-anno" data-color="yellow" data-fh-id="ab12cd" data-comment="解释">原文</span>
- * 快捷键和工具栏直接套上底色，不打开窗口；再按一次取消。
- * 有解释时，指针在高亮上停留一会儿才弹出；移开高亮后马上收起。
+ * 快捷键和工具栏直接套上底色，并立刻打开批注框写注释；再按一次取消。
+ * 指针在高亮上停留一会儿也会弹出批注框（还没写注释时同样弹出）；移开后马上收起。
  * 点进弹出层后会保持打开，方便改文字和颜色。
  * 源码模式下高亮开头和结尾各有一条紫色竖线，可以分别拖动调整范围。
  */
@@ -279,7 +279,7 @@ class AnnotationModal extends Modal {
         contentEl.addClass("fh-anno-modal");
         titleEl.setText(this.titleText);
         contentEl.createEl("p", {
-            text: "高亮会留在原文上。写下解释后，鼠标在高亮上停一会儿才会显示，移开就收起；点进去即可修改。源码模式里，高亮开头和结尾各有一条紫线，可以分别拖动调整范围。解释可以留空，只保留高亮。",
+            text: "高亮会留在原文上。注释写在批注框里，可以留空，只保留高亮。鼠标在高亮上停一会儿会弹出批注框，移开就收起；点进去即可修改。源码模式里，高亮开头和结尾各有一条紫线，可以分别拖动调整范围。",
             cls: "fh-anno-modal-desc",
         });
 
@@ -397,9 +397,24 @@ function placeCursor(editor: Editor, offset: number): void {
     editor.setCursor(offsetToPos(editor.getValue(), offset));
 }
 
-/** 选中文字直接高亮，不打开窗口。光标或选区已在高亮内时取消这一段。 */
-export function promptAnnotation(_app: App, editor: Editor): void {
-    const doc = editor.getValue();
+/** 选中文字直接高亮，并打开批注框。光标或选区已在高亮内时取消这一段。 */
+export function promptAnnotation(app: App, editor: Editor): void {
+    void runPromptAnnotation(app, editor);
+}
+
+async function runPromptAnnotation(app: App, editor: Editor): Promise<void> {
+    if (session?.resize) {
+        endResize(true);
+    }
+    if (session) {
+        await finishSession("save-if-dirty");
+    }
+    let doc: string;
+    try {
+        doc = editor.getValue();
+    } catch {
+        return;
+    }
     const rawFrom = posToOffset(doc, editor.getCursor("from"));
     const rawTo = posToOffset(doc, editor.getCursor("to"));
     const from = Math.min(rawFrom, rawTo);
@@ -440,10 +455,12 @@ export function promptAnnotation(_app: App, editor: Editor): void {
         new Notice("选区里已有 span 标签，请换一段文字");
         return;
     }
-    const built = buildAnnotation(selected, fallbackColor(), "", createId(doc));
+    const id = createId(doc);
+    const built = buildAnnotation(selected, fallbackColor(), "", id);
     editor.replaceRange(built, offsetToPos(doc, from), offsetToPos(doc, to));
     const innerEnd = built.indexOf(">") + 1 + selected.length;
     placeCursor(editor, from + innerEnd);
+    openCommentAfterHighlight(app, editor, id);
 }
 
 export async function editAnnotation(app: App, editor: Editor, ann: AnnotationSpan): Promise<void> {
@@ -687,6 +704,8 @@ let saving = false;
 let showTimer: number | null = null;
 let showHost: HTMLElement | null = null;
 let showPointerY = 0;
+/** 刚高亮完要打开的批注框。用户关掉或另一次打开时作废尚未完成的重试 */
+let commentOpenToken = 0;
 
 function clampNum(n: number, min: number, max: number): number {
     return Math.max(min, Math.min(max, n));
@@ -1329,7 +1348,7 @@ function buildTip(s: AnnoSession): void {
     paintSwatches(colors, s);
     const input = tip.createEl("textarea", {
         cls: "fh-anno-tip-input",
-        attr: { rows: "2", placeholder: "写解释，可留空", title: "Enter 保存，Shift+Enter 换行" },
+        attr: { rows: "2", placeholder: "写注释，可留空", title: "Enter 保存，Shift+Enter 换行" },
     });
     input.value = s.ann.comment;
     input.addEventListener("input", () => {
@@ -1339,6 +1358,13 @@ function buildTip(s: AnnoSession): void {
         session.engaged = true;
         session.dirty = input.value.trim() !== session.ann.comment || session.color !== session.ann.color;
         fitTextarea(input);
+    });
+    input.addEventListener("pointerdown", () => {
+        if (session) {
+            session.engaged = true;
+            cancelHide();
+        }
+        window.setTimeout(() => input.focus(), 0);
     });
     onAnnoEnterSave(input, () => void finishSession("save"));
     tip.addEventListener("pointerdown", (ev) => {
@@ -1446,13 +1472,214 @@ function adopt(hit: HostHit, host: HTMLElement, pointerY: number): void {
         resize: null,
     };
     session = next;
-    if (hit.ann.comment.trim()) {
-        buildTip(next);
-    }
+    buildTip(next);
     if (hit.cm && hit.md.getMode() === "source") {
         buildGrips(next);
     }
     placeAll();
+}
+
+function editorMarkdownView(app: App, editor: Editor): MarkdownView | null {
+    const cm = cmOf(editor);
+    let found: MarkdownView | null = null;
+    app.workspace.iterateAllLeaves((leaf) => {
+        if (found) {
+            return;
+        }
+        const view = leaf.view;
+        if (!(view instanceof MarkdownView)) {
+            return;
+        }
+        if (view.editor === editor || (cm !== null && cmOf(view.editor) === cm)) {
+            found = view;
+        }
+    });
+    if (found) {
+        return found;
+    }
+    const active = app.workspace.getActiveViewOfType(MarkdownView);
+    if (!active || active.getMode() !== "source") {
+        return null;
+    }
+    if (active.editor === editor || (cm !== null && cmOf(active.editor) === cm)) {
+        return active;
+    }
+    return null;
+}
+
+function hostForAnnotation(cm: EditorView, ann: AnnotationSpan): HTMLElement | null {
+    const id = ann.id.trim();
+    if (!id) {
+        return null;
+    }
+    const nodes = cm.contentDOM.querySelectorAll<HTMLElement>(".fh-anno");
+    for (const node of Array.from(nodes)) {
+        if (node.getAttribute("data-fh-id") === id) {
+            return node;
+        }
+    }
+    return null;
+}
+
+function focusAnnoInput(input: HTMLTextAreaElement): void {
+    const active = document.activeElement;
+    if (active instanceof HTMLElement && active !== input) {
+        active.blur();
+    }
+    input.focus();
+    const end = input.value.length;
+    try {
+        input.setSelectionRange(end, end);
+    } catch {
+        // 输入框还没排好版时，选区可能设不上
+    }
+}
+
+/** 编辑器会在命令结束后把焦点抢回去，短时间内拉回批注框，中文输入法才能打在注释里 */
+function holdAnnoFocus(input: HTMLTextAreaElement, token: number): void {
+    const until = Date.now() + 420;
+    const pull = (): void => {
+        if (Date.now() > until || token !== commentOpenToken || !session || session.textarea !== input) {
+            return;
+        }
+        if (document.activeElement === input) {
+            return;
+        }
+        const active = document.activeElement;
+        if (active instanceof Node && session.tip?.contains(active)) {
+            return;
+        }
+        focusAnnoInput(input);
+    };
+    pull();
+    window.requestAnimationFrame(pull);
+    window.setTimeout(pull, 30);
+    window.setTimeout(pull, 80);
+    window.setTimeout(pull, 160);
+    window.setTimeout(pull, 280);
+    window.setTimeout(pull, 400);
+}
+
+function mountCommentEditor(app: App, editor: Editor, id: string): boolean {
+    const md = editorMarkdownView(app, editor);
+    const cm = cmOf(editor) ?? (md ? cmOf(md.editor) : null);
+    if (!md || !cm) {
+        return false;
+    }
+    let doc = "";
+    try {
+        doc = md.editor.getValue();
+    } catch {
+        return false;
+    }
+    const ann = findAnnotations(doc).find((item) => item.id === id);
+    if (!ann) {
+        return false;
+    }
+    const host = hostForAnnotation(cm, ann);
+    if (!host) {
+        return false;
+    }
+    const rect = host.getBoundingClientRect();
+    if (rect.width < 1 && rect.height < 1) {
+        return false;
+    }
+    if (session && session.ann.id !== id) {
+        closeSession();
+    }
+    if (!session || session.ann.id !== id) {
+        const next: AnnoSession = {
+            host,
+            md,
+            cm,
+            ann,
+            doc,
+            pointerY: rect.top + Math.min(12, rect.height / 2),
+            tip: null,
+            bridge: null,
+            textarea: null,
+            grips: [],
+            previews: [],
+            color: ann.color,
+            engaged: true,
+            dirty: false,
+            applying: false,
+            hideTimer: null,
+            resize: null,
+        };
+        session = next;
+        buildTip(next);
+        if (md.getMode() === "source") {
+            buildGrips(next);
+        }
+    } else {
+        session.host = host;
+        session.md = md;
+        session.cm = cm;
+        session.ann = ann;
+        session.doc = doc;
+        session.engaged = true;
+        if (!session.tip) {
+            buildTip(session);
+        }
+        if (md.getMode() === "source" && session.grips.length === 0) {
+            buildGrips(session);
+        }
+    }
+    placeAll();
+    const tip = session?.tip;
+    const input = session?.textarea;
+    if (!tip || !input || tip.style.visibility !== "visible") {
+        return false;
+    }
+    holdAnnoFocus(input, commentOpenToken);
+    return true;
+}
+
+function openCommentAfterHighlight(app: App, editor: Editor, id: string): void {
+    cancelShow();
+    const token = ++commentOpenToken;
+    const attempt = (left: number): void => {
+        if (token !== commentOpenToken) {
+            return;
+        }
+        if (mountCommentEditor(app, editor, id)) {
+            return;
+        }
+        if (left > 0) {
+            window.setTimeout(() => attempt(left - 1), 32);
+            return;
+        }
+        if (session?.ann.id === id && session.tip && session.textarea) {
+            session.tip.style.visibility = "visible";
+            if (!session.tip.style.left) {
+                session.tip.style.left = "24px";
+                session.tip.style.top = "24px";
+            }
+            holdAnnoFocus(session.textarea, token);
+            return;
+        }
+        void editCommentById(app, editor, id);
+    };
+    attempt(8);
+}
+
+/** 悬浮框没挂上时仍打开输入窗口，避免高亮之后没法写注释 */
+async function editCommentById(app: App, editor: Editor, id: string): Promise<void> {
+    let doc = "";
+    try {
+        doc = editor.getValue();
+    } catch {
+        return;
+    }
+    const ann = findAnnotations(doc).find((item) => item.id === id);
+    if (!ann || (session?.ann.id === id && session.textarea)) {
+        return;
+    }
+    if (session) {
+        closeSession();
+    }
+    await editAnnotation(app, editor, ann);
 }
 
 function openFromHost(host: HTMLElement, pointerY: number): void {
@@ -1703,6 +1930,7 @@ async function finishSession(mode: "save" | "save-if-dirty" | "remove"): Promise
     if (!current || saving) {
         return;
     }
+    commentOpenToken++;
     const ann = current.ann;
     const md = current.md;
     const color = current.color;
@@ -1826,6 +2054,7 @@ function onPointerDown(ev: PointerEvent): void {
         void finishSession("save-if-dirty");
         return;
     }
+    commentOpenToken++;
     closeSession();
 }
 
@@ -1835,6 +2064,7 @@ function onKeyDown(ev: KeyboardEvent): void {
     }
     ev.preventDefault();
     ev.stopPropagation();
+    commentOpenToken++;
     closeSession();
 }
 
