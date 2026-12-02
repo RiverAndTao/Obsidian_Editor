@@ -131,7 +131,6 @@ export default class FormatHotkeysPlugin extends Plugin {
             id: "toggle-highlight",
             name: "切换高亮",
             editorCallback: (editor: Editor) => toggleHighlight(editor),
-            hotkeys: [{ modifiers: ["Mod"], key: "q" }],
         });
 
         this.addCommand({
@@ -247,9 +246,9 @@ export default class FormatHotkeysPlugin extends Plugin {
 
         this.addCommand({
             id: "add-annotation",
-            name: "高亮并批注",
+            name: "高亮标注",
             editorCallback: (editor: Editor) => promptAnnotation(this.app, editor),
-            hotkeys: [{ modifiers: ["Mod", "Alt"], key: "h" }],
+            hotkeys: [{ modifiers: ["Mod"], key: "q" }],
         });
 
         this.addCommand({

@@ -21,6 +21,7 @@ import {
  * 选区高亮 + 悬停批注。
  * 写法放在笔记正文里，阅读视图和源码模式都能看到：
  * <span class="fh-anno" data-color="yellow" data-fh-id="ab12cd" data-comment="解释">原文</span>
+ * 快捷键和工具栏直接套上底色，不打开窗口；再按一次取消。
  * 有解释时，指针在高亮上停留一会儿才弹出；移开高亮后马上收起。
  * 点进弹出层后会保持打开，方便改文字和颜色。
  * 源码模式下高亮开头和结尾各有一条紫色竖线，可以分别拖动调整范围。
@@ -392,27 +393,37 @@ function replaceSpan(editor: Editor, ann: AnnotationSpan, next: string): void {
     editor.replaceRange(next, offsetToPos(doc, target.from), offsetToPos(doc, target.to));
 }
 
-export async function promptAnnotation(app: App, editor: Editor): Promise<void> {
+function placeCursor(editor: Editor, offset: number): void {
+    editor.setCursor(offsetToPos(editor.getValue(), offset));
+}
+
+/** 选中文字直接高亮，不打开窗口。光标或选区已在高亮内时取消这一段。 */
+export function promptAnnotation(_app: App, editor: Editor): void {
     const doc = editor.getValue();
     const rawFrom = posToOffset(doc, editor.getCursor("from"));
     const rawTo = posToOffset(doc, editor.getCursor("to"));
     const from = Math.min(rawFrom, rawTo);
     const to = Math.max(rawFrom, rawTo);
     const hit = annotationTouching(doc, from, to);
-    if (from === to) {
-        if (hit) {
-            await editAnnotation(app, editor, hit);
+    if (hit && from >= hit.innerFrom && to <= hit.innerTo) {
+        const target = resolveAnnotation(doc, hit) ?? hit;
+        if (!doc.slice(target.from, target.to).startsWith("<span")) {
+            new Notice("批注位置已变化，请重试");
             return;
         }
+        const openLen = target.innerFrom - target.from;
+        const cursor = from === to ? from : to;
+        editor.replaceRange(target.inner, offsetToPos(doc, target.from), offsetToPos(doc, target.to));
+        const shifted = cursor >= target.innerFrom && cursor <= target.innerTo ? cursor - openLen : target.from;
+        const clamped = Math.max(target.from, Math.min(shifted, target.from + target.inner.length));
+        placeCursor(editor, clamped);
+        return;
+    }
+    if (from === to) {
         new Notice("请先选中要高亮的文字");
         return;
     }
     if (hit) {
-        const inside = from >= hit.innerFrom && to <= hit.innerTo;
-        if (inside) {
-            await editAnnotation(app, editor, hit);
-            return;
-        }
         new Notice("选区与已有批注重叠");
         return;
     }
@@ -420,7 +431,7 @@ export async function promptAnnotation(app: App, editor: Editor): Promise<void> 
         new Notice("代码块里不能添加批注");
         return;
     }
-    const selected = editor.getSelection();
+    const selected = doc.slice(from, to);
     if (!selected.trim()) {
         new Notice("请先选中要高亮的文字");
         return;
@@ -429,16 +440,10 @@ export async function promptAnnotation(app: App, editor: Editor): Promise<void> 
         new Notice("选区里已有 span 标签，请换一段文字");
         return;
     }
-    const result = await askAnnotation(app, { comment: "", color: fallbackColor() }, "高亮并批注", false);
-    if (!result || result.action !== "save") {
-        return;
-    }
-    const current = editor.getSelection();
-    if (current !== selected) {
-        new Notice("选区已变化，请重新添加");
-        return;
-    }
-    editor.replaceSelection(buildAnnotation(current, result.color, result.comment, createId(editor.getValue())));
+    const built = buildAnnotation(selected, fallbackColor(), "", createId(doc));
+    editor.replaceRange(built, offsetToPos(doc, from), offsetToPos(doc, to));
+    const innerEnd = built.indexOf(">") + 1 + selected.length;
+    placeCursor(editor, from + innerEnd);
 }
 
 export async function editAnnotation(app: App, editor: Editor, ann: AnnotationSpan): Promise<void> {
@@ -481,7 +486,7 @@ export function removeAnnotationAtCursor(editor: Editor): void {
 
 export function addAnnotationMenuItems(menu: Menu, app: App, editor: Editor): void {
     menu.addItem((item) => {
-        item.setTitle("高亮并批注");
+        item.setTitle("高亮标注");
         item.onClick(() => promptAnnotation(app, editor));
     });
     const doc = editor.getValue();

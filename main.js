@@ -3670,55 +3670,57 @@ function replaceSpan(editor, ann, next) {
     }
     editor.replaceRange(next, offsetToPos(doc, target.from), offsetToPos(doc, target.to));
 }
-function promptAnnotation(app, editor) {
-    return __awaiter(this, void 0, void 0, function* () {
-        const doc = editor.getValue();
-        const rawFrom = posToOffset(doc, editor.getCursor("from"));
-        const rawTo = posToOffset(doc, editor.getCursor("to"));
-        const from = Math.min(rawFrom, rawTo);
-        const to = Math.max(rawFrom, rawTo);
-        const hit = annotationTouching(doc, from, to);
-        if (from === to) {
-            if (hit) {
-                yield editAnnotation(app, editor, hit);
-                return;
-            }
-            new ObsidianApi.Notice("请先选中要高亮的文字");
+function placeCursor(editor, offset) {
+    editor.setCursor(offsetToPos(editor.getValue(), offset));
+}
+/** 选中文字直接高亮，不打开窗口。光标或选区已在高亮内时取消这一段。 */
+function promptAnnotation(_app, editor) {
+    var _a;
+    const doc = editor.getValue();
+    const rawFrom = posToOffset(doc, editor.getCursor("from"));
+    const rawTo = posToOffset(doc, editor.getCursor("to"));
+    const from = Math.min(rawFrom, rawTo);
+    const to = Math.max(rawFrom, rawTo);
+    const hit = annotationTouching(doc, from, to);
+    if (hit && from >= hit.innerFrom && to <= hit.innerTo) {
+        const target = (_a = resolveAnnotation(doc, hit)) !== null && _a !== void 0 ? _a : hit;
+        if (!doc.slice(target.from, target.to).startsWith("<span")) {
+            new ObsidianApi.Notice("批注位置已变化，请重试");
             return;
         }
-        if (hit) {
-            const inside = from >= hit.innerFrom && to <= hit.innerTo;
-            if (inside) {
-                yield editAnnotation(app, editor, hit);
-                return;
-            }
-            new ObsidianApi.Notice("选区与已有批注重叠");
-            return;
-        }
-        if (fenceRanges$1(doc).some(([a, b]) => from < b && to > a)) {
-            new ObsidianApi.Notice("代码块里不能添加批注");
-            return;
-        }
-        const selected = editor.getSelection();
-        if (!selected.trim()) {
-            new ObsidianApi.Notice("请先选中要高亮的文字");
-            return;
-        }
-        if (/<\/?span\b/i.test(selected)) {
-            new ObsidianApi.Notice("选区里已有 span 标签，请换一段文字");
-            return;
-        }
-        const result = yield askAnnotation(app, { comment: "", color: fallbackColor() }, "高亮并批注", false);
-        if (!result || result.action !== "save") {
-            return;
-        }
-        const current = editor.getSelection();
-        if (current !== selected) {
-            new ObsidianApi.Notice("选区已变化，请重新添加");
-            return;
-        }
-        editor.replaceSelection(buildAnnotation(current, result.color, result.comment, createId(editor.getValue())));
-    });
+        const openLen = target.innerFrom - target.from;
+        const cursor = from === to ? from : to;
+        editor.replaceRange(target.inner, offsetToPos(doc, target.from), offsetToPos(doc, target.to));
+        const shifted = cursor >= target.innerFrom && cursor <= target.innerTo ? cursor - openLen : target.from;
+        const clamped = Math.max(target.from, Math.min(shifted, target.from + target.inner.length));
+        placeCursor(editor, clamped);
+        return;
+    }
+    if (from === to) {
+        new ObsidianApi.Notice("请先选中要高亮的文字");
+        return;
+    }
+    if (hit) {
+        new ObsidianApi.Notice("选区与已有批注重叠");
+        return;
+    }
+    if (fenceRanges$1(doc).some(([a, b]) => from < b && to > a)) {
+        new ObsidianApi.Notice("代码块里不能添加批注");
+        return;
+    }
+    const selected = doc.slice(from, to);
+    if (!selected.trim()) {
+        new ObsidianApi.Notice("请先选中要高亮的文字");
+        return;
+    }
+    if (/<\/?span\b/i.test(selected)) {
+        new ObsidianApi.Notice("选区里已有 span 标签，请换一段文字");
+        return;
+    }
+    const built = buildAnnotation(selected, fallbackColor(), "", createId(doc));
+    editor.replaceRange(built, offsetToPos(doc, from), offsetToPos(doc, to));
+    const innerEnd = built.indexOf(">") + 1 + selected.length;
+    placeCursor(editor, from + innerEnd);
 }
 function editAnnotation(app, editor, ann) {
     var _a;
@@ -3760,7 +3762,7 @@ function removeAnnotationAtCursor(editor) {
 }
 function addAnnotationMenuItems(menu, app, editor) {
     menu.addItem((item) => {
-        item.setTitle("高亮并批注");
+        item.setTitle("高亮标注");
         item.onClick(() => promptAnnotation(app, editor));
     });
     const doc = editor.getValue();
@@ -8616,7 +8618,6 @@ class FormatHotkeysPlugin extends ObsidianApi.Plugin {
                 id: "toggle-highlight",
                 name: "切换高亮",
                 editorCallback: (editor) => toggleHighlight(editor),
-                hotkeys: [{ modifiers: ["Mod"], key: "q" }],
             });
             this.addCommand({
                 id: "toggle-bold",
@@ -8712,9 +8713,9 @@ class FormatHotkeysPlugin extends ObsidianApi.Plugin {
             });
             this.addCommand({
                 id: "add-annotation",
-                name: "高亮并批注",
+                name: "高亮标注",
                 editorCallback: (editor) => promptAnnotation(this.app, editor),
-                hotkeys: [{ modifiers: ["Mod", "Alt"], key: "h" }],
+                hotkeys: [{ modifiers: ["Mod"], key: "q" }],
             });
             this.addCommand({
                 id: "edit-annotation",
