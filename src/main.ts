@@ -101,7 +101,10 @@ export default class FormatHotkeysPlugin extends Plugin {
 
     async onload() {
         await this.loadSettings();
-        bindAnnoPalette(() => this.settings.annoPalette);
+        bindAnnoPalette(
+            () => this.settings.annoPalette,
+            (next) => this.setAnnoPalette(next)
+        );
         applyAnnoPalette(this.settings.annoPalette);
 
         for (let level = 1; level <= 5; level++) {
@@ -368,6 +371,7 @@ export default class FormatHotkeysPlugin extends Plugin {
     }
 
     onunload(): void {
+        this.flushAnnoPalette();
         destroyAnnotationTooltip();
         clearAnnoPalette();
         this.writeDb();
@@ -702,6 +706,27 @@ export default class FormatHotkeysPlugin extends Plugin {
         if (previousLayout < TOOLBAR_LAYOUT_VERSION) {
             await this.saveData(this.settings);
         }
+    }
+
+    private annoPaletteTimer = 0;
+
+    setAnnoPalette(next: FormatHotkeysSettings["annoPalette"]): void {
+        this.settings.annoPalette = next;
+        applyAnnoPalette(next);
+        window.clearTimeout(this.annoPaletteTimer);
+        this.annoPaletteTimer = window.setTimeout(() => {
+            this.annoPaletteTimer = 0;
+            void this.saveData(this.settings);
+        }, 60);
+    }
+
+    private flushAnnoPalette(): void {
+        if (!this.annoPaletteTimer) {
+            return;
+        }
+        window.clearTimeout(this.annoPaletteTimer);
+        this.annoPaletteTimer = 0;
+        void this.saveData(this.settings);
     }
 
     async saveSettings() {

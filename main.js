@@ -2221,14 +2221,163 @@ function nextHex(palette) {
     const used = new Set(palette.map((item) => item.hex));
     return (_a = EXTRA_HEX.find((hex) => !used.has(hex))) !== null && _a !== void 0 ? _a : "#a78bfa";
 }
+function normalizeHex(value) {
+    const hex = value.trim().toLowerCase();
+    return HEX_RE.test(hex) ? hex : null;
+}
+/** 浅色底用深色勾，深色底用白色勾 */
+function swatchInk(hex) {
+    if (!HEX_RE.test(hex)) {
+        return "light";
+    }
+    const [r, g, b] = hexToRgb(hex);
+    const luma = (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255;
+    return luma > 0.72 ? "dark" : "light";
+}
+function nextCustomName(list) {
+    const used = new Set(list.map((item) => item.name));
+    if (!used.has("自定义")) {
+        return "自定义";
+    }
+    for (let n = 2; n < 100; n++) {
+        const name = `自定义${n}`;
+        if (!used.has(name)) {
+            return name;
+        }
+    }
+    return "自定义";
+}
+function svgNode(tag, attrs) {
+    const el = document.createElementNS("http://www.w3.org/2000/svg", tag);
+    for (const [key, value] of Object.entries(attrs)) {
+        el.setAttribute(key, value);
+    }
+    return el;
+}
+function paintSwatchFace(btn, hex) {
+    const ink = swatchInk(hex);
+    btn.style.setProperty("background-color", hex, "important");
+    btn.style.setProperty("color", ink === "dark" ? "#1c1c1c" : "#ffffff", "important");
+    btn.dataset.ink = ink;
+}
+function appendCheck(parent) {
+    const svg = svgNode("svg", { viewBox: "0 0 24 24", class: "fh-anno-swatch-mark", "aria-hidden": "true" });
+    svg.appendChild(svgNode("path", {
+        d: "M6.2 12.4 10.2 16.4 17.8 8.2",
+        fill: "none",
+        stroke: "currentColor",
+        "stroke-width": "2.6",
+        "stroke-linecap": "round",
+        "stroke-linejoin": "round",
+    }));
+    parent.appendChild(svg);
+}
+function appendPlus(parent) {
+    const svg = svgNode("svg", { viewBox: "0 0 24 24", class: "fh-anno-swatch-plus", "aria-hidden": "true" });
+    svg.appendChild(svgNode("path", {
+        d: "M12 5.5v13M5.5 12h13",
+        fill: "none",
+        stroke: "currentColor",
+        "stroke-width": "2.2",
+        "stroke-linecap": "round",
+    }));
+    parent.appendChild(svg);
+}
+/**
+ * 用指针拖拽排序，不依赖 HTML5 拖放。
+ * Obsidian 设置页和 Electron 里，小把手上的 draggable 经常拖不起来。
+ */
+function bindPointerReorder(handle, options) {
+    options.row.addEventListener("click", (evt) => {
+        if (options.row.dataset.fhDragged !== "1") {
+            return;
+        }
+        evt.preventDefault();
+        evt.stopPropagation();
+        delete options.row.dataset.fhDragged;
+    }, true);
+    handle.addEventListener("pointerdown", (evt) => {
+        var _a;
+        if (evt.button !== 0 || ((_a = options.ignore) === null || _a === void 0 ? void 0 : _a.call(options, evt.target))) {
+            return;
+        }
+        const pointerId = evt.pointerId;
+        const startX = evt.clientX;
+        const startY = evt.clientY;
+        let dragging = false;
+        const move = (ev) => {
+            var _a;
+            if (ev.pointerId !== pointerId) {
+                return;
+            }
+            if (!dragging && Math.hypot(ev.clientX - startX, ev.clientY - startY) < 5) {
+                return;
+            }
+            if (!dragging) {
+                dragging = true;
+                options.row.addClass("is-dragging");
+                try {
+                    handle.setPointerCapture(pointerId);
+                }
+                catch (_b) {
+                    // 指针已经松开时捕获会失败，拖动仍靠后续事件完成
+                }
+            }
+            ev.preventDefault();
+            const others = Array.from(options.list.querySelectorAll(options.rowSelector)).filter((el) => el !== options.row);
+            const tail = options.tailSelector ? options.list.querySelector(options.tailSelector) : null;
+            let index = others.length;
+            for (let i = 0; i < others.length; i++) {
+                const rect = others[i].getBoundingClientRect();
+                if (options.axis === "y") {
+                    if (ev.clientY < rect.top + rect.height / 2) {
+                        index = i;
+                        break;
+                    }
+                    continue;
+                }
+                const onRow = ev.clientY >= rect.top - 6 && ev.clientY <= rect.bottom + 6;
+                if (onRow && ev.clientX < rect.left + rect.width / 2) {
+                    index = i;
+                    break;
+                }
+                if (!onRow && ev.clientY < rect.top) {
+                    index = i;
+                    break;
+                }
+            }
+            const anchor = (_a = others[index]) !== null && _a !== void 0 ? _a : tail;
+            if (options.row.nextSibling !== anchor) {
+                options.list.insertBefore(options.row, anchor);
+            }
+        };
+        const up = (ev) => {
+            if (ev.pointerId !== pointerId) {
+                return;
+            }
+            handle.removeEventListener("pointermove", move);
+            handle.removeEventListener("pointerup", up);
+            handle.removeEventListener("pointercancel", up);
+            options.row.removeClass("is-dragging");
+            if (!dragging) {
+                return;
+            }
+            if (options.onCommit()) {
+                options.row.dataset.fhDragged = "1";
+            }
+        };
+        handle.addEventListener("pointermove", move);
+        handle.addEventListener("pointerup", up);
+        handle.addEventListener("pointercancel", up);
+    });
+}
 /** 设置页里的颜色列表：改色、改名、拖拽或上下移动排序、新增和删除 */
 function mountAnnoPaletteEditor(container, palette, commit) {
     let items = cloneAnnoPalette(palette);
-    let dragIndex = null;
     container.empty();
     container.createEl("h3", { text: "批注颜色" });
     container.createEl("p", {
-        text: "批注选色按这个顺序排列。可以改颜色和名称，拖左侧把手或用上下按钮调整顺序。改色后，笔记里同一种颜色的高亮会一起变。",
+        text: "批注选色按这个顺序排列。点击色块可改成任意颜色，按住这一行或左侧把手拖动排序，也可以用上下按钮。改色后，笔记里同一种颜色的高亮会一起变。",
         cls: "setting-item-description",
     });
     const list = container.createDiv({ cls: "fh-anno-palette" });
@@ -2238,11 +2387,24 @@ function mountAnnoPaletteEditor(container, palette, commit) {
             render();
         }
     };
-    const clearDropMarks = () => {
-        list.querySelectorAll(".drop-before, .drop-after").forEach((el) => {
-            el.removeClass("drop-before");
-            el.removeClass("drop-after");
-        });
+    const syncOrderFromDom = () => {
+        const ids = Array.from(list.querySelectorAll(":scope > .fh-anno-palette-row")).map((el) => el.dataset.id || "");
+        if (ids.length === items.length && ids.every((id, index) => { var _a; return ((_a = items[index]) === null || _a === void 0 ? void 0 : _a.id) === id; })) {
+            return false;
+        }
+        const next = [];
+        for (const id of ids) {
+            const found = items.find((item) => item.id === id);
+            if (found) {
+                next.push(found);
+            }
+        }
+        if (next.length !== items.length) {
+            return false;
+        }
+        items = next;
+        persist(true);
+        return true;
     };
     const move = (from, to) => {
         if (to < 0 || to >= items.length || from === to) {
@@ -2256,64 +2418,31 @@ function mountAnnoPaletteEditor(container, palette, commit) {
         list.empty();
         items.forEach((item, index) => {
             const row = list.createDiv({ cls: "fh-anno-palette-row" });
+            row.setAttr("data-id", item.id);
             const grip = row.createSpan({ text: "≡", cls: "fh-anno-palette-grip" });
-            grip.setAttr("title", "拖拽调整顺序");
-            grip.draggable = true;
-            grip.addEventListener("dragstart", (evt) => {
-                dragIndex = index;
-                row.addClass("is-dragging");
-                if (evt.dataTransfer) {
-                    evt.dataTransfer.effectAllowed = "move";
-                    evt.dataTransfer.setData("text/plain", item.id);
-                }
-            });
-            grip.addEventListener("dragend", () => {
-                dragIndex = null;
-                row.removeClass("is-dragging");
-                clearDropMarks();
-            });
-            row.addEventListener("dragover", (evt) => {
-                if (dragIndex === null || dragIndex === index) {
-                    return;
-                }
-                evt.preventDefault();
-                if (evt.dataTransfer) {
-                    evt.dataTransfer.dropEffect = "move";
-                }
-                const rect = row.getBoundingClientRect();
-                const after = evt.clientY > rect.top + rect.height / 2;
-                clearDropMarks();
-                row.addClass(after ? "drop-after" : "drop-before");
-            });
-            row.addEventListener("drop", (evt) => {
-                evt.preventDefault();
-                const from = dragIndex;
-                const rect = row.getBoundingClientRect();
-                const after = evt.clientY > rect.top + rect.height / 2;
-                clearDropMarks();
-                dragIndex = null;
-                if (from === null || from === index) {
-                    return;
-                }
-                let insertAt = index + (after ? 1 : 0);
-                if (from < insertAt) {
-                    insertAt -= 1;
-                }
-                const moved = items.splice(from, 1)[0];
-                items.splice(insertAt, 0, moved);
-                persist(true);
+            grip.setAttr("title", "按住拖动调整顺序");
+            bindPointerReorder(row, {
+                row,
+                list,
+                rowSelector: ":scope > .fh-anno-palette-row",
+                axis: "y",
+                ignore: (target) => target instanceof Element &&
+                    !!target.closest("button, textarea, select, input:not([type='color'])"),
+                onCommit: syncOrderFromDom,
             });
             const colorInput = row.createEl("input", { type: "color", cls: "fh-anno-palette-color" });
             colorInput.value = item.hex;
             colorInput.setAttr("aria-label", `${item.name}的颜色`);
-            colorInput.addEventListener("input", () => {
-                const hex = colorInput.value.trim().toLowerCase();
-                if (!HEX_RE.test(hex)) {
+            const applyPicked = () => {
+                const hex = normalizeHex(colorInput.value);
+                if (!hex || hex === items[index].hex) {
                     return;
                 }
                 items[index].hex = hex;
                 persist(false);
-            });
+            };
+            colorInput.addEventListener("input", applyPicked);
+            colorInput.addEventListener("change", applyPicked);
             const nameInput = row.createEl("input", { type: "text", cls: "fh-anno-palette-name" });
             nameInput.value = item.name;
             nameInput.placeholder = "颜色名称";
@@ -2361,6 +2490,243 @@ function mountAnnoPaletteEditor(container, palette, commit) {
     reset.addEventListener("click", () => {
         items = cloneAnnoPalette(DEFAULT_ANNO_PALETTE);
         persist(true);
+    });
+}
+function armPicker(input, onPicker) {
+    if (input.dataset.picking === "1") {
+        return;
+    }
+    input.dataset.picking = "1";
+    onPicker === null || onPicker === void 0 ? void 0 : onPicker("open");
+    const openedAt = Date.now();
+    let finished = false;
+    const finish = (evt) => {
+        if (evt.type === "blur" && Date.now() - openedAt < 400) {
+            input.addEventListener("blur", finish, { once: true });
+            return;
+        }
+        if (finished) {
+            return;
+        }
+        finished = true;
+        delete input.dataset.picking;
+        onPicker === null || onPicker === void 0 ? void 0 : onPicker("close");
+    };
+    input.addEventListener("change", finish, { once: true });
+    input.addEventListener("blur", finish, { once: true });
+}
+function pickHex(initial, onPick, onPicker) {
+    var _a;
+    const input = document.createElement("input");
+    input.type = "color";
+    document.querySelectorAll("input.fh-anno-color-pop").forEach((el) => el.remove());
+    input.className = "fh-anno-color-pop";
+    input.value = (_a = normalizeHex(initial)) !== null && _a !== void 0 ? _a : "#ffd000";
+    input.tabIndex = -1;
+    document.body.appendChild(input);
+    const apply = () => {
+        const hex = normalizeHex(input.value);
+        if (hex) {
+            onPick(hex);
+        }
+    };
+    input.addEventListener("input", apply);
+    input.addEventListener("change", () => {
+        apply();
+        input.remove();
+    });
+    armPicker(input, onPicker);
+    input.click();
+}
+/** 批注框和弹窗里的圆形选色：点选、拖动排序、双击改色、加号自定义 */
+function mountAnnoSwatchBar(container, options) {
+    let items = cloneAnnoPalette(options.palette);
+    let activeId = options.activeId;
+    let emitTimer = 0;
+    let addLabel = null;
+    let draftId = null;
+    container.empty();
+    const emit = (immediate) => {
+        window.clearTimeout(emitTimer);
+        const send = () => options.onChange(cloneAnnoPalette(items));
+        if (immediate) {
+            send();
+            return;
+        }
+        emitTimer = window.setTimeout(send, 80);
+    };
+    const paintActive = () => {
+        container.querySelectorAll(":scope > .fh-anno-swatch").forEach((el) => {
+            const on = el.dataset.id === activeId;
+            el.toggleClass("is-active", on);
+            el.setAttr("aria-pressed", on ? "true" : "false");
+        });
+    };
+    const setActive = (id) => {
+        if (!items.some((item) => item.id === id)) {
+            return;
+        }
+        activeId = id;
+        paintActive();
+        options.onSelect(id);
+    };
+    const applyHexTo = (id, hex) => {
+        const item = items.find((it) => it.id === id);
+        if (!item || item.hex === hex) {
+            return;
+        }
+        item.hex = hex;
+        const btn = container.querySelector(`:scope > .fh-anno-swatch[data-id="${id}"]`);
+        if (btn) {
+            paintSwatchFace(btn, hex);
+        }
+    };
+    const removeColor = (id) => {
+        var _a;
+        if (items.length <= 1) {
+            new ObsidianApi.Notice("至少保留一种颜色");
+            return;
+        }
+        const index = items.findIndex((it) => it.id === id);
+        if (index < 0) {
+            return;
+        }
+        items.splice(index, 1);
+        (_a = container.querySelector(`:scope > .fh-anno-swatch[data-id="${id}"]`)) === null || _a === void 0 ? void 0 : _a.remove();
+        if (activeId === id) {
+            const fallback = items[Math.max(0, index - 1)];
+            if (fallback) {
+                setActive(fallback.id);
+            }
+        }
+        emit(true);
+    };
+    const buildSwatch = (item) => {
+        const active = item.id === activeId;
+        const btn = container.createEl("button", {
+            cls: `fh-anno-swatch${active ? " is-active" : ""}`,
+            attr: {
+                type: "button",
+                "data-id": item.id,
+                "data-ink": swatchInk(item.hex),
+                "aria-label": item.name,
+                "aria-pressed": active ? "true" : "false",
+                title: `${item.name}。拖动可调整顺序，双击修改颜色，右键可删除`,
+            },
+        });
+        paintSwatchFace(btn, item.hex);
+        appendCheck(btn);
+        if (addLabel === null || addLabel === void 0 ? void 0 : addLabel.isConnected) {
+            container.insertBefore(btn, addLabel);
+        }
+        btn.addEventListener("click", () => setActive(item.id));
+        btn.addEventListener("dblclick", (evt) => {
+            evt.preventDefault();
+            evt.stopPropagation();
+            const current = items.find((it) => it.id === item.id);
+            if (!current) {
+                return;
+            }
+            pickHex(current.hex, (hex) => {
+                applyHexTo(item.id, hex);
+                emit(false);
+            }, options.onPicker);
+        });
+        btn.addEventListener("contextmenu", (evt) => {
+            evt.preventDefault();
+            evt.stopPropagation();
+            const menu = new ObsidianApi.Menu();
+            menu.addItem((entry) => {
+                entry.setTitle("修改颜色").onClick(() => {
+                    const current = items.find((it) => it.id === item.id);
+                    if (!current) {
+                        return;
+                    }
+                    pickHex(current.hex, (hex) => {
+                        applyHexTo(item.id, hex);
+                        emit(false);
+                    }, options.onPicker);
+                });
+            });
+            menu.addItem((entry) => entry.setTitle("删除颜色").onClick(() => removeColor(item.id)));
+            menu.showAtMouseEvent(evt);
+        });
+        bindPointerReorder(btn, {
+            row: btn,
+            list: container,
+            rowSelector: ":scope > .fh-anno-swatch",
+            axis: "x",
+            tailSelector: ":scope > .fh-anno-swatch-add",
+            onCommit: () => {
+                const ids = Array.from(container.querySelectorAll(":scope > .fh-anno-swatch")).map((el) => el.dataset.id || "");
+                if (ids.length === items.length && ids.every((id, index) => { var _a; return ((_a = items[index]) === null || _a === void 0 ? void 0 : _a.id) === id; })) {
+                    return false;
+                }
+                const next = [];
+                for (const id of ids) {
+                    const found = items.find((it) => it.id === id);
+                    if (found) {
+                        next.push(found);
+                    }
+                }
+                if (next.length !== items.length) {
+                    return false;
+                }
+                items = next;
+                emit(true);
+                return true;
+            },
+        });
+    };
+    for (const item of items) {
+        buildSwatch(item);
+    }
+    addLabel = container.createEl("label", {
+        cls: "fh-anno-swatch-add",
+        attr: { title: "添加自定义颜色" },
+    });
+    appendPlus(addLabel);
+    const addInput = addLabel.createEl("input", {
+        type: "color",
+        cls: "fh-anno-swatch-add-input",
+        attr: { "aria-label": "添加自定义颜色", title: "添加自定义颜色" },
+    });
+    addInput.value = "#c084fc";
+    const ensureDraft = (hex) => {
+        if (draftId && items.some((it) => it.id === draftId)) {
+            applyHexTo(draftId, hex);
+            return;
+        }
+        if (items.length >= MAX_COLORS) {
+            new ObsidianApi.Notice("最多 24 种颜色");
+            return;
+        }
+        const created = {
+            id: createPaletteColorId(items),
+            name: nextCustomName(items),
+            hex,
+        };
+        draftId = created.id;
+        items.push(created);
+        buildSwatch(created);
+        setActive(created.id);
+    };
+    addInput.addEventListener("click", () => armPicker(addInput, options.onPicker));
+    addInput.addEventListener("input", () => {
+        const hex = normalizeHex(addInput.value);
+        if (!hex) {
+            return;
+        }
+        ensureDraft(hex);
+        emit(false);
+    });
+    addInput.addEventListener("change", () => {
+        const hex = normalizeHex(addInput.value);
+        if (hex) {
+            ensureDraft(hex);
+        }
+        draftId = null;
+        emit(true);
     });
 }
 
@@ -3088,11 +3454,9 @@ class FormatHotkeysSettingTab extends ObsidianApi.PluginSettingTab {
             yield this.plugin.saveSettings();
             this.plugin.applyTableStable();
         })));
-        mountAnnoPaletteEditor(containerEl.createDiv(), this.plugin.settings.annoPalette, (next) => __awaiter(this, void 0, void 0, function* () {
-            this.plugin.settings.annoPalette = next;
-            applyAnnoPalette(next);
-            yield this.plugin.saveData(this.plugin.settings);
-        }));
+        mountAnnoPaletteEditor(containerEl.createDiv(), this.plugin.settings.annoPalette, (next) => {
+            this.plugin.setAnnoPalette(next);
+        });
         new ObsidianApi.Setting(containerEl)
             .setName("默认代码语言")
             .setDesc("Ctrl+Alt+D 创建代码块时使用的语言标识")
@@ -3359,11 +3723,46 @@ function limitsFromBlocks(doc, ann, outside) {
 
 const COLOR_ID = /^[a-z][a-z0-9]{0,15}$/;
 let readPalette = () => cloneAnnoPalette(DEFAULT_ANNO_PALETTE);
-function bindAnnoPalette(get) {
+let writePalette = () => undefined;
+/** 取色器还开着时，外面的点击不要把批注框收掉 */
+let palettePickerOpen = 0;
+let suppressOutsideUntil = 0;
+function bindAnnoPalette(get, set) {
     readPalette = () => {
         const list = get();
         return list.length ? list : cloneAnnoPalette(DEFAULT_ANNO_PALETTE);
     };
+    if (set) {
+        writePalette = set;
+    }
+}
+function commitPalette(next) {
+    writePalette(cloneAnnoPalette(next));
+}
+function onPalettePicker(phase) {
+    if (session) {
+        session.engaged = true;
+        cancelHide();
+    }
+    if (phase === "open") {
+        palettePickerOpen++;
+        return;
+    }
+    palettePickerOpen = Math.max(0, palettePickerOpen - 1);
+    suppressOutsideUntil = Date.now() + 800;
+}
+function blockOutsideClose() {
+    if (palettePickerOpen > 0) {
+        const active = document.activeElement;
+        const picking = active instanceof HTMLInputElement && active.type === "color";
+        if (picking) {
+            return true;
+        }
+        palettePickerOpen = 0;
+        suppressOutsideUntil = Date.now() + 800;
+        return true;
+    }
+    return Date.now() < suppressOutsideUntil;
 }
 function palette() {
     return readPalette();
@@ -3569,28 +3968,20 @@ class AnnotationModal extends ObsidianApi.Modal {
             text: "高亮会留在原文上。注释写在批注框里，可以留空，只保留高亮。鼠标在高亮上停一会儿会弹出批注框，移开就收起；点进去即可修改。源码模式里，高亮开头和结尾各有一条紫线，可以分别拖动调整范围。",
             cls: "fh-anno-modal-desc",
         });
+        contentEl.createEl("p", {
+            text: "拖动圆点调整顺序。双击修改颜色，右侧加号添加自定义颜色，右键可删除。",
+            cls: "fh-anno-color-hint",
+        });
         const colors = contentEl.createDiv({ cls: "fh-anno-colors" });
-        const paint = () => {
-            colors.empty();
-            for (const item of palette()) {
-                const active = item.id === this.color;
-                const btn = colors.createEl("button", {
-                    cls: `fh-anno-swatch${active ? " is-active" : ""}`,
-                    attr: {
-                        type: "button",
-                        "aria-label": item.name,
-                        "aria-pressed": active ? "true" : "false",
-                        title: item.name,
-                    },
-                });
-                btn.style.background = item.hex;
-                btn.addEventListener("click", () => {
-                    this.color = item.id;
-                    paint();
-                });
-            }
-        };
-        paint();
+        mountAnnoSwatchBar(colors, {
+            palette: palette(),
+            activeId: this.color,
+            onSelect: (id) => {
+                this.color = id;
+            },
+            onChange: (next) => commitPalette(next),
+            onPicker: onPalettePicker,
+        });
         const input = contentEl.createEl("textarea", {
             cls: "fh-anno-input",
             attr: {
@@ -4488,34 +4879,25 @@ function fitTextarea(input) {
     input.style.height = `${next}px`;
 }
 function paintSwatches(colors, s) {
-    colors.empty();
-    for (const item of palette()) {
-        const active = item.id === s.color;
-        const btn = colors.createEl("button", {
-            cls: `fh-anno-swatch${active ? " is-active" : ""}`,
-            attr: {
-                type: "button",
-                "aria-label": item.name,
-                "aria-pressed": active ? "true" : "false",
-                title: item.name,
-            },
-        });
-        btn.style.background = item.hex;
-        btn.addEventListener("click", () => {
+    mountAnnoSwatchBar(colors, {
+        palette: palette(),
+        activeId: s.color,
+        onSelect: (id) => {
             var _a, _b;
             if (!session) {
                 return;
             }
-            session.color = item.id;
+            session.color = id;
             session.engaged = true;
             const text = (_b = (_a = session.textarea) === null || _a === void 0 ? void 0 : _a.value) !== null && _b !== void 0 ? _b : session.ann.comment;
-            session.dirty = item.id !== session.ann.color || text.trim() !== session.ann.comment;
+            session.dirty = id !== session.ann.color || text.trim() !== session.ann.comment;
             if (session.tip) {
-                session.tip.dataset.color = item.id;
+                session.tip.dataset.color = id;
             }
-            paintSwatches(colors, session);
-        });
-    }
+        },
+        onChange: (next) => commitPalette(next),
+        onPicker: onPalettePicker,
+    });
 }
 function buildTip(s) {
     const tip = document.body.createDiv({ cls: "fh-anno-tip" });
@@ -4523,6 +4905,7 @@ function buildTip(s) {
     tip.dataset.color = s.color;
     const label = tip.createDiv({ cls: "fh-anno-tip-label", text: "批注" });
     label.title = "在外面点一下，或按 Esc 收起";
+    tip.createDiv({ cls: "fh-anno-color-hint", text: "拖动排序，双击改色，加号可自定义" });
     const colors = tip.createDiv({ cls: "fh-anno-colors" });
     paintSwatches(colors, s);
     const input = tip.createEl("textarea", {
@@ -5221,6 +5604,9 @@ function onPointerDown(ev) {
         cancelHide();
         return;
     }
+    if (blockOutsideClose()) {
+        return;
+    }
     if (session.grips.some((grip) => grip.contains(target))) {
         return;
     }
@@ -5236,6 +5622,9 @@ function onPointerDown(ev) {
 }
 function onKeyDown(ev) {
     if (ev.key !== "Escape" || (!session && !showHost)) {
+        return;
+    }
+    if (palettePickerOpen > 0) {
         return;
     }
     ev.preventDefault();
@@ -8821,11 +9210,12 @@ class FormatHotkeysPlugin extends ObsidianApi.Plugin {
         this.pendingRestorePaths = new Set();
         this.leafIds = new WeakMap();
         this.leafSeq = 0;
+        this.annoPaletteTimer = 0;
     }
     onload() {
         return __awaiter(this, void 0, void 0, function* () {
             yield this.loadSettings();
-            bindAnnoPalette(() => this.settings.annoPalette);
+            bindAnnoPalette(() => this.settings.annoPalette, (next) => this.setAnnoPalette(next));
             applyAnnoPalette(this.settings.annoPalette);
             for (let level = 1; level <= 5; level++) {
                 this.addCommand({
@@ -9049,6 +9439,7 @@ class FormatHotkeysPlugin extends ObsidianApi.Plugin {
     }
     onunload() {
         var _a, _b;
+        this.flushAnnoPalette();
         destroyAnnotationTooltip();
         clearAnnoPalette();
         this.writeDb();
@@ -9380,6 +9771,23 @@ class FormatHotkeysPlugin extends ObsidianApi.Plugin {
                 yield this.saveData(this.settings);
             }
         });
+    }
+    setAnnoPalette(next) {
+        this.settings.annoPalette = next;
+        applyAnnoPalette(next);
+        window.clearTimeout(this.annoPaletteTimer);
+        this.annoPaletteTimer = window.setTimeout(() => {
+            this.annoPaletteTimer = 0;
+            void this.saveData(this.settings);
+        }, 60);
+    }
+    flushAnnoPalette() {
+        if (!this.annoPaletteTimer) {
+            return;
+        }
+        window.clearTimeout(this.annoPaletteTimer);
+        this.annoPaletteTimer = 0;
+        void this.saveData(this.settings);
     }
     saveSettings() {
         return __awaiter(this, void 0, void 0, function* () {

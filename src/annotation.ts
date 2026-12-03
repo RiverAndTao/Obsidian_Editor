@@ -6,6 +6,7 @@ import {
     cloneAnnoPalette,
     DEFAULT_ANNO_PALETTE,
     defaultAnnoColorId,
+    mountAnnoSwatchBar,
     sanitizeColorId,
     type AnnoPaletteColor,
 } from "./anno-palette";
@@ -33,12 +34,53 @@ export type AnnoColor = string;
 const COLOR_ID = /^[a-z][a-z0-9]{0,15}$/;
 
 let readPalette: () => AnnoPaletteColor[] = () => cloneAnnoPalette(DEFAULT_ANNO_PALETTE);
+let writePalette: (next: AnnoPaletteColor[]) => void = () => undefined;
+/** 取色器还开着时，外面的点击不要把批注框收掉 */
+let palettePickerOpen = 0;
+let suppressOutsideUntil = 0;
 
-export function bindAnnoPalette(get: () => AnnoPaletteColor[]): void {
+export function bindAnnoPalette(
+    get: () => AnnoPaletteColor[],
+    set?: (next: AnnoPaletteColor[]) => void
+): void {
     readPalette = () => {
         const list = get();
         return list.length ? list : cloneAnnoPalette(DEFAULT_ANNO_PALETTE);
     };
+    if (set) {
+        writePalette = set;
+    }
+}
+
+function commitPalette(next: AnnoPaletteColor[]): void {
+    writePalette(cloneAnnoPalette(next));
+}
+
+function onPalettePicker(phase: "open" | "close"): void {
+    if (session) {
+        session.engaged = true;
+        cancelHide();
+    }
+    if (phase === "open") {
+        palettePickerOpen++;
+        return;
+    }
+    palettePickerOpen = Math.max(0, palettePickerOpen - 1);
+    suppressOutsideUntil = Date.now() + 800;
+}
+
+function blockOutsideClose(): boolean {
+    if (palettePickerOpen > 0) {
+        const active = document.activeElement;
+        const picking = active instanceof HTMLInputElement && active.type === "color";
+        if (picking) {
+            return true;
+        }
+        palettePickerOpen = 0;
+        suppressOutsideUntil = Date.now() + 800;
+        return true;
+    }
+    return Date.now() < suppressOutsideUntil;
 }
 
 function palette(): AnnoPaletteColor[] {
@@ -283,28 +325,20 @@ class AnnotationModal extends Modal {
             cls: "fh-anno-modal-desc",
         });
 
+        contentEl.createEl("p", {
+            text: "拖动圆点调整顺序。双击修改颜色，右侧加号添加自定义颜色，右键可删除。",
+            cls: "fh-anno-color-hint",
+        });
         const colors = contentEl.createDiv({ cls: "fh-anno-colors" });
-        const paint = (): void => {
-            colors.empty();
-            for (const item of palette()) {
-                const active = item.id === this.color;
-                const btn = colors.createEl("button", {
-                    cls: `fh-anno-swatch${active ? " is-active" : ""}`,
-                    attr: {
-                        type: "button",
-                        "aria-label": item.name,
-                        "aria-pressed": active ? "true" : "false",
-                        title: item.name,
-                    },
-                });
-                btn.style.background = item.hex;
-                btn.addEventListener("click", () => {
-                    this.color = item.id;
-                    paint();
-                });
-            }
-        };
-        paint();
+        mountAnnoSwatchBar(colors, {
+            palette: palette(),
+            activeId: this.color,
+            onSelect: (id) => {
+                this.color = id;
+            },
+            onChange: (next) => commitPalette(next),
+            onPicker: onPalettePicker,
+        });
 
         const input = contentEl.createEl("textarea", {
             cls: "fh-anno-input",
@@ -1309,33 +1343,24 @@ function fitTextarea(input: HTMLTextAreaElement): void {
 }
 
 function paintSwatches(colors: HTMLElement, s: AnnoSession): void {
-    colors.empty();
-    for (const item of palette()) {
-        const active = item.id === s.color;
-        const btn = colors.createEl("button", {
-            cls: `fh-anno-swatch${active ? " is-active" : ""}`,
-            attr: {
-                type: "button",
-                "aria-label": item.name,
-                "aria-pressed": active ? "true" : "false",
-                title: item.name,
-            },
-        });
-        btn.style.background = item.hex;
-        btn.addEventListener("click", () => {
+    mountAnnoSwatchBar(colors, {
+        palette: palette(),
+        activeId: s.color,
+        onSelect: (id) => {
             if (!session) {
                 return;
             }
-            session.color = item.id;
+            session.color = id;
             session.engaged = true;
             const text = session.textarea?.value ?? session.ann.comment;
-            session.dirty = item.id !== session.ann.color || text.trim() !== session.ann.comment;
+            session.dirty = id !== session.ann.color || text.trim() !== session.ann.comment;
             if (session.tip) {
-                session.tip.dataset.color = item.id;
+                session.tip.dataset.color = id;
             }
-            paintSwatches(colors, session);
-        });
-    }
+        },
+        onChange: (next) => commitPalette(next),
+        onPicker: onPalettePicker,
+    });
 }
 
 function buildTip(s: AnnoSession): void {
@@ -1344,6 +1369,7 @@ function buildTip(s: AnnoSession): void {
     tip.dataset.color = s.color;
     const label = tip.createDiv({ cls: "fh-anno-tip-label", text: "批注" });
     label.title = "在外面点一下，或按 Esc 收起";
+    tip.createDiv({ cls: "fh-anno-color-hint", text: "拖动排序，双击改色，加号可自定义" });
     const colors = tip.createDiv({ cls: "fh-anno-colors" });
     paintSwatches(colors, s);
     const input = tip.createEl("textarea", {
@@ -2044,6 +2070,9 @@ function onPointerDown(ev: PointerEvent): void {
         cancelHide();
         return;
     }
+    if (blockOutsideClose()) {
+        return;
+    }
     if (session.grips.some((grip) => grip.contains(target))) {
         return;
     }
@@ -2060,6 +2089,9 @@ function onPointerDown(ev: PointerEvent): void {
 
 function onKeyDown(ev: KeyboardEvent): void {
     if (ev.key !== "Escape" || (!session && !showHost)) {
+        return;
+    }
+    if (palettePickerOpen > 0) {
         return;
     }
     ev.preventDefault();

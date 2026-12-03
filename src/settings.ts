@@ -1,5 +1,5 @@
 import { App, PluginSettingTab, Setting } from "obsidian";
-import { applyAnnoPalette, cloneAnnoPalette, DEFAULT_ANNO_PALETTE, mountAnnoPaletteEditor, type AnnoPaletteColor } from "./anno-palette";
+import { cloneAnnoPalette, DEFAULT_ANNO_PALETTE, mountAnnoPaletteEditor, type AnnoPaletteColor } from "./anno-palette";
 import type FormatHotkeysPlugin from "./main";
 import { DEFAULT_TYPORA_STYLE, TyporaStyleSettings, cloneTyporaStyle } from "./typora-style";
 import { TyporaSettingsPanel } from "./typora-settings-ui";
@@ -151,10 +151,8 @@ export class FormatHotkeysSettingTab extends PluginSettingTab {
                 })
             );
 
-        mountAnnoPaletteEditor(containerEl.createDiv(), this.plugin.settings.annoPalette, async (next) => {
-            this.plugin.settings.annoPalette = next;
-            applyAnnoPalette(next);
-            await this.plugin.saveData(this.plugin.settings);
+        mountAnnoPaletteEditor(containerEl.createDiv(), this.plugin.settings.annoPalette, (next) => {
+            this.plugin.setAnnoPalette(next);
         });
 
         new Setting(containerEl)
