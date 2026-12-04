@@ -192,7 +192,7 @@ body.typora-mode-active.typora-hide-syntax .markdown-source-view.mod-cm6 .cm-lin
     /* 行内代码 ` */
     .cm-formatting.cm-formatting-code.cm-inline-code,
     /* 代码块 ``` 不用 display:none，否则围栏行高度会随选中跳动；见下方 visibility 处理 */
-    /* 高亮 == */
+    /* == 不再当高亮，非编辑行把标记藏起来 */
     .cm-formatting.cm-formatting-highlight,
     /* 块引用 > */
     .cm-formatting.cm-formatting-quote,
@@ -356,7 +356,8 @@ body.typora-mode-active .markdown-source-view.mod-cm6 .HyperMD-header-6 .cm-head
 }
 
 /* =====================================================
-   第四部分：粗体 / 斜体 / 删除线 / 高亮
+   第四部分：粗体 / 斜体 / 删除线
+   == 高亮语法不再上色，正文和大纲都按普通文字显示
    ===================================================== */
 
 body.typora-mode-active .markdown-source-view.mod-cm6 .cm-strong {
@@ -373,9 +374,15 @@ body.typora-mode-active .markdown-source-view.mod-cm6 .cm-strikethrough {
     text-decoration: line-through;
 }
 
-body.typora-mode-active .markdown-source-view.mod-cm6 .cm-highlight {
-    background: linear-gradient(transparent 60%, rgba(255, 230, 0, 0.55) 60%);
-    padding: 0 0.1em;
+.markdown-source-view.mod-cm6 .cm-highlight,
+.markdown-source-view.mod-cm6 .cm-formatting-highlight,
+.markdown-preview-view mark,
+.markdown-rendered mark,
+.workspace-leaf-content[data-type="outline"] .tree-item-inner mark {
+    background: none !important;
+    background-color: transparent !important;
+    color: inherit !important;
+    padding: 0;
 }
 
 /* =====================================================
@@ -1443,7 +1450,7 @@ body.typora-mode-active .markdown-source-view.mod-cm6 .cm-formatting-footref {
 }
 
 /* 大纲标题里的 Markdown（加粗、代码、删除线等）按正文样式显示，不走链接紫 */
-.workspace-leaf-content[data-type="outline"] .tree-item-inner :is(strong, em, s, mark, code, .fh-outline-math) {
+.workspace-leaf-content[data-type="outline"] .tree-item-inner :is(strong, em, s, code, .fh-outline-math) {
     color: inherit;
     font-size: inherit;
 }
@@ -1452,11 +1459,6 @@ body.typora-mode-active .markdown-source-view.mod-cm6 .cm-formatting-footref {
 .workspace-leaf-content[data-type="outline"] .tree-item-inner .fh-outline-math {
     font-family: var(--font-monospace);
     font-size: 0.92em;
-}
-
-.workspace-leaf-content[data-type="outline"] .tree-item-inner mark {
-    background-color: var(--text-highlight-bg, rgba(255, 208, 0, 0.25));
-    color: inherit;
 }
 
 /* 波浪下划线：<span class="wavy-underline">文字</span> */

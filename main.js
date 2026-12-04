@@ -633,105 +633,6 @@ function convertTextToLatexFraction(text) {
     return convertByAtoms(text);
 }
 
-/** Markdown 高亮 `==文字==` 的纯文本编辑计划，不依赖编辑器实例。 */
-const MARK = "==";
-function hideMatch(match) {
-    return " ".repeat(match.length);
-}
-/** 代码块、行内代码和公式里的 == 不当成高亮标记。长度保持不变，偏移才能对上原文。 */
-function maskProtected(text) {
-    return text
-        .replace(/```[\s\S]*?```/g, hideMatch)
-        .replace(/~~~[\s\S]*?~~~/g, hideMatch)
-        .replace(/\$\$[\s\S]*?\$\$/g, hideMatch)
-        .replace(/\$[^$\n]+\$/g, hideMatch)
-        .replace(/`[^`\n]*`/g, hideMatch);
-}
-function findHighlightSpans(doc) {
-    const masked = maskProtected(doc);
-    const spans = [];
-    let i = 0;
-    while (i < masked.length) {
-        const open = masked.indexOf(MARK, i);
-        if (open < 0) {
-            break;
-        }
-        const close = masked.indexOf(MARK, open + MARK.length);
-        if (close < 0) {
-            break;
-        }
-        spans.push({
-            from: open,
-            to: close + MARK.length,
-            innerFrom: open + MARK.length,
-            innerTo: close,
-        });
-        i = close + MARK.length;
-    }
-    return spans;
-}
-function unwrap(span, doc, cursorAt) {
-    const inner = doc.slice(span.innerFrom, span.innerTo);
-    const offset = Math.max(0, Math.min(cursorAt - span.innerFrom, inner.length));
-    return { from: span.from, to: span.to, insert: inner, cursor: offset };
-}
-/**
- * 决定这一次快捷键要改哪一段。
- * 选区已在高亮内：整段选中就取消；只选中其中一部分，就只取消这一部分，两侧仍保持高亮。
- * 光标在高亮内且没有选区：取消整段高亮。
- * 其余情况：用 == 包住选区。没有选区时插入空高亮，光标放在标记中间。
- * 光标紧贴已有 == 时不插入，避免和旁边的高亮粘成一团。
- */
-function planHighlightEdit(doc, start, end) {
-    const from = Math.max(0, Math.min(start, end, doc.length));
-    const to = Math.max(0, Math.min(Math.max(start, end), doc.length));
-    const spans = findHighlightSpans(doc);
-    const exact = spans.find((span) => span.from === from && span.to === to);
-    if (exact) {
-        return unwrap(exact, doc, exact.innerTo);
-    }
-    if (from === to) {
-        const host = spans.find((span) => from >= span.innerFrom && from <= span.innerTo);
-        if (host) {
-            return unwrap(host, doc, from);
-        }
-        // 光标贴在已有 == 上时不插入，避免把相邻高亮的标记粘在一起
-        const prev = doc.slice(Math.max(0, from - MARK.length), from);
-        const next = doc.slice(from, from + MARK.length);
-        if (prev === MARK || next === MARK) {
-            return { from, to, insert: "", cursor: 0 };
-        }
-        return { from, to, insert: MARK + MARK, cursor: MARK.length };
-    }
-    const host = spans.find((span) => from >= span.innerFrom && to <= span.innerTo);
-    if (host) {
-        const prefix = doc.slice(host.innerFrom, from);
-        const selected = doc.slice(from, to);
-        const suffix = doc.slice(to, host.innerTo);
-        if (!prefix && !suffix) {
-            return unwrap(host, doc, to);
-        }
-        if (!prefix) {
-            const insert = `${selected}${MARK}${suffix}${MARK}`;
-            return { from: host.from, to: host.to, insert, cursor: selected.length };
-        }
-        if (!suffix) {
-            const insert = `${MARK}${prefix}${MARK}${selected}`;
-            return { from: host.from, to: host.to, insert, cursor: insert.length };
-        }
-        const insert = `${MARK}${prefix}${MARK}${selected}${MARK}${suffix}${MARK}`;
-        return {
-            from: host.from,
-            to: host.to,
-            insert,
-            cursor: MARK.length + prefix.length + MARK.length + selected.length,
-        };
-    }
-    const selected = doc.slice(from, to);
-    const insert = `${MARK}${selected}${MARK}`;
-    return { from, to, insert, cursor: MARK.length + selected.length };
-}
-
 /** 保护代码块 / 行内代码 / 公式，避免格式变换误伤 */
 const PLACEHOLDER_START = "\uE000";
 const PLACEHOLDER_END = "\uE001";
@@ -923,49 +824,6 @@ function toggleWrap(editor, open, close) {
     else {
         editor.setCursor({ line: from.line, ch: from.ch + open.length });
     }
-}
-function posToOffset$2(doc, pos) {
-    let line = 0;
-    let i = 0;
-    while (i < doc.length && line < pos.line) {
-        if (doc.charCodeAt(i) === 10) {
-            line++;
-        }
-        i++;
-    }
-    return Math.min(doc.length, i + Math.max(0, pos.ch));
-}
-function offsetToPos$2(doc, offset) {
-    let line = 0;
-    let lineStart = 0;
-    const end = Math.max(0, Math.min(offset, doc.length));
-    for (let i = 0; i < end; i++) {
-        if (doc.charCodeAt(i) === 10) {
-            line++;
-            lineStart = i + 1;
-        }
-    }
-    return { line, ch: end - lineStart };
-}
-function posAfterText(from, text) {
-    const lines = text.split("\n");
-    if (lines.length === 1) {
-        return { line: from.line, ch: from.ch + text.length };
-    }
-    return { line: from.line + lines.length - 1, ch: lines[lines.length - 1].length };
-}
-/** 切换 Markdown 高亮 `==文字==`。再按一次取消。 */
-function toggleHighlight(editor) {
-    const doc = editor.getValue();
-    const start = posToOffset$2(doc, editor.getCursor("from"));
-    const end = posToOffset$2(doc, editor.getCursor("to"));
-    const edit = planHighlightEdit(doc, start, end);
-    if (edit.from === edit.to && edit.insert === "") {
-        return;
-    }
-    const fromPos = offsetToPos$2(doc, edit.from);
-    replaceRangeOnce(editor, edit.insert, fromPos, offsetToPos$2(doc, edit.to));
-    editor.setCursor(posAfterText(fromPos, edit.insert.slice(0, edit.cursor)));
 }
 /** 光标在正文中的偏移；落在标题标记或行首空白上时视为 0 */
 function contentOffset(cursorCh, prefixLen) {
@@ -8428,7 +8286,7 @@ function attachTableStripeObserver(app, root) {
 }
 
 const SRC_ATTR = "data-fh-outline-src";
-const MD_RE = /[*_`~$=]|\[\[|\]\(|!\[]|~~|==/;
+const MD_RE = /[*_`~$]|\[\[|\]\(|!\[]|~~|==/;
 function escapeHtml(text) {
     return text
         .replace(/&/g, "&amp;")
@@ -8442,7 +8300,7 @@ function renderOutlineMarkdown(src) {
     text = text.replace(/\[\[([^\]|#]+)(?:#[^\]|]+)?(?:\|([^\]]+))?\]\]/g, (_m, note, alias) => alias || note);
     text = text.replace(/\[([^\]]+)\]\([^)]*\)/g, "$1");
     text = text.replace(/`([^`]+)`/g, "<code>$1</code>");
-    text = text.replace(/==([^=\n]+)==/g, "<mark>$1</mark>");
+    text = text.replace(/==([^=\n]+)==/g, "$1");
     text = text.replace(/~~([^~\n]+)~~/g, "<s>$1</s>");
     text = text.replace(/\*\*([^*\n]+)\*\*/g, "<strong>$1</strong>");
     text = text.replace(/__([^_\n]+)__/g, "<strong>$1</strong>");
@@ -9236,11 +9094,6 @@ class FormatHotkeysPlugin extends ObsidianApi.Plugin {
                 name: "切换红色文字",
                 editorCallback: (editor) => toggleWrap(editor, RED_OPEN, RED_CLOSE),
                 hotkeys: [{ modifiers: ["Mod"], key: "r" }],
-            });
-            this.addCommand({
-                id: "toggle-highlight",
-                name: "切换高亮",
-                editorCallback: (editor) => toggleHighlight(editor),
             });
             this.addCommand({
                 id: "toggle-bold",

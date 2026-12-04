@@ -1,7 +1,6 @@
 import { Editor } from "obsidian";
 import { breakSentences } from "./break-sentences";
 import { convertTextToLatexFraction } from "./fraction";
-import { planHighlightEdit } from "./highlight";
 import { flattenInlineToBold, selectionAlreadyBoldWrapped, stripRedMarkup } from "./inline-format";
 
 const UNDO_ORIGIN = "format-hotkeys";
@@ -65,55 +64,6 @@ export function toggleWrap(editor: Editor, open: string, close: string): void {
     } else {
         editor.setCursor({ line: from.line, ch: from.ch + open.length });
     }
-}
-
-type EditorPos = { line: number; ch: number };
-
-function posToOffset(doc: string, pos: EditorPos): number {
-    let line = 0;
-    let i = 0;
-    while (i < doc.length && line < pos.line) {
-        if (doc.charCodeAt(i) === 10) {
-            line++;
-        }
-        i++;
-    }
-    return Math.min(doc.length, i + Math.max(0, pos.ch));
-}
-
-function offsetToPos(doc: string, offset: number): EditorPos {
-    let line = 0;
-    let lineStart = 0;
-    const end = Math.max(0, Math.min(offset, doc.length));
-    for (let i = 0; i < end; i++) {
-        if (doc.charCodeAt(i) === 10) {
-            line++;
-            lineStart = i + 1;
-        }
-    }
-    return { line, ch: end - lineStart };
-}
-
-function posAfterText(from: EditorPos, text: string): EditorPos {
-    const lines = text.split("\n");
-    if (lines.length === 1) {
-        return { line: from.line, ch: from.ch + text.length };
-    }
-    return { line: from.line + lines.length - 1, ch: lines[lines.length - 1].length };
-}
-
-/** 切换 Markdown 高亮 `==文字==`。再按一次取消。 */
-export function toggleHighlight(editor: Editor): void {
-    const doc = editor.getValue();
-    const start = posToOffset(doc, editor.getCursor("from"));
-    const end = posToOffset(doc, editor.getCursor("to"));
-    const edit = planHighlightEdit(doc, start, end);
-    if (edit.from === edit.to && edit.insert === "") {
-        return;
-    }
-    const fromPos = offsetToPos(doc, edit.from);
-    replaceRangeOnce(editor, edit.insert, fromPos, offsetToPos(doc, edit.to));
-    editor.setCursor(posAfterText(fromPos, edit.insert.slice(0, edit.cursor)));
 }
 
 /** 光标在正文中的偏移；落在标题标记或行首空白上时视为 0 */

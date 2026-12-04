@@ -2,7 +2,7 @@ import type { App } from "obsidian";
 
 const SRC_ATTR = "data-fh-outline-src";
 
-const MD_RE = /[*_`~$=]|\[\[|\]\(|!\[]|~~|==/;
+const MD_RE = /[*_`~$]|\[\[|\]\(|!\[]|~~|==/;
 
 function escapeHtml(text: string): string {
     return text
@@ -20,7 +20,7 @@ export function renderOutlineMarkdown(src: string): string {
     );
     text = text.replace(/\[([^\]]+)\]\([^)]*\)/g, "$1");
     text = text.replace(/`([^`]+)`/g, "<code>$1</code>");
-    text = text.replace(/==([^=\n]+)==/g, "<mark>$1</mark>");
+    text = text.replace(/==([^=\n]+)==/g, "$1");
     text = text.replace(/~~([^~\n]+)~~/g, "<s>$1</s>");
     text = text.replace(/\*\*([^*\n]+)\*\*/g, "<strong>$1</strong>");
     text = text.replace(/__([^_\n]+)__/g, "<strong>$1</strong>");
