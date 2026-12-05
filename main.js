@@ -5768,7 +5768,6 @@ function buildTip(s) {
     tip.dataset.color = s.color;
     const label = tip.createDiv({ cls: "fh-anno-tip-label", text: "批注" });
     label.title = "在外面点一下，或按 Esc 收起";
-    tip.createDiv({ cls: "fh-anno-color-hint", text: "拖动排序，双击改色，加号可自定义" });
     const colors = tip.createDiv({ cls: "fh-anno-colors" });
     paintSwatches(colors, s);
     const input = tip.createEl("textarea", {
