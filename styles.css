@@ -1540,6 +1540,17 @@ body.typora-mode-active .markdown-source-view.mod-cm6
     cursor: help;
 }
 
+/* callout 渲染块里高亮必须是行内色块，不能被整块背景撑成 callout 外框 */
+:is(.markdown-source-view, .markdown-preview-view, .markdown-rendered) .callout .fh-anno {
+    display: inline !important;
+    width: auto !important;
+    max-width: none !important;
+    box-decoration-break: clone;
+    -webkit-box-decoration-break: clone;
+    padding: 0 1px;
+    border-radius: 2px;
+}
+
 /* 批注标签由替换装饰拿掉，不要 display:none，否则拖动手柄时坐标会跳到文首 */
 
 .fh-anno-tip {

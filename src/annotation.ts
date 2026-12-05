@@ -219,6 +219,17 @@ export function findAnnotations(doc: string): AnnotationSpan[] {
     return out;
 }
 
+/** 批注正文在阅读视图里的样子：续行的引用符不算进文字 */
+export function annoVisibleText(inner: string): string {
+    return inner
+        .split(/\r?\n/)
+        .map((line, index) => (index === 0 ? line : line.replace(/^[ \t]*>[ \t]?/, "")))
+        .join(" ")
+        .replace(/[*_~`]+/g, "")
+        .replace(/\s+/g, " ")
+        .trim();
+}
+
 export function buildAnnotation(inner: string, color: AnnoColor, comment: string, id: string): string {
     const safeColor = sanitizeColorId(color, fallbackColor());
     const safeId = /^[a-z0-9]{4,16}$/.test(id) ? id : "anno00";
@@ -837,13 +848,70 @@ function scheduleHide(): void {
     }, HIDE_DELAY_MS) as unknown as number;
 }
 
+/** 整块 callout / 嵌入块被标成高亮时，盒子是整块的外框，不能拿来定位 */
+function isAnnoBlock(el: HTMLElement): boolean {
+    if (
+        el.classList.contains("callout") ||
+        el.classList.contains("cm-callout") ||
+        el.classList.contains("cm-embed-block")
+    ) {
+        return true;
+    }
+    return !!el.querySelector(":scope > .callout, :scope > .callout-content, :scope > .cm-callout");
+}
+
+function annoSearchRoot(hint: HTMLElement): ParentNode {
+    return (
+        hint.closest(".callout") ||
+        hint.closest(".markdown-preview-view, .markdown-rendered, .markdown-reading-view, .cm-editor") ||
+        hint.parentElement ||
+        document.body
+    );
+}
+
+function renderedAnnoNodes(ann: AnnotationSpan, hint: HTMLElement): HTMLElement[] {
+    const nodes = Array.from(annoSearchRoot(hint).querySelectorAll<HTMLElement>(".fh-anno")).filter(
+        (node) => !isAnnoBlock(node)
+    );
+    const id = (ann.id || hint.getAttribute("data-fh-id") || "").trim();
+    if (id) {
+        const byId = nodes.filter((node) => (node.getAttribute("data-fh-id") ?? "") === id);
+        if (byId.length) {
+            return byId;
+        }
+    }
+    if (!isAnnoBlock(hint) && hint.classList.contains("fh-anno")) {
+        return [hint];
+    }
+    const text = annoVisibleText(ann.inner);
+    if (!text) {
+        return [];
+    }
+    return nodes.filter((node) => (node.textContent ?? "").replace(/\s+/g, " ").trim() === text);
+}
+
 function annoHostOf(node: Node): HTMLElement | null {
     const el = node instanceof Element ? node : node.parentElement;
     if (!el) {
         return null;
     }
     const host = el.closest(".fh-anno");
-    return host instanceof HTMLElement ? host : null;
+    if (!(host instanceof HTMLElement)) {
+        return null;
+    }
+    if (!isAnnoBlock(host)) {
+        return host;
+    }
+    const stack = document.elementsFromPoint(lastX, lastY);
+    for (const item of stack) {
+        if (!(item instanceof HTMLElement) || isAnnoBlock(item)) {
+            continue;
+        }
+        if (item.classList.contains("fh-anno") && (item === host || host.contains(item))) {
+            return item;
+        }
+    }
+    return null;
 }
 
 function hostsMatch(a: HTMLElement, b: HTMLElement): boolean {
@@ -1137,11 +1205,24 @@ function nearestBox(boxes: Box[], y: number): Box {
     return best;
 }
 
+function boxesOfNodes(nodes: HTMLElement[]): Box[] {
+    const rects: Box[] = [];
+    for (const node of nodes) {
+        pushRects(rects, node);
+    }
+    return lineFragments(rects);
+}
+
 function anchorBox(): Box | null {
     if (!session) {
         return null;
     }
-    if (session.cm) {
+    // 阅读视图和 callout 渲染块里，按高亮文字自己的盒子定位，不用整块 callout 的外框
+    const painted = boxesOfNodes(renderedAnnoNodes(session.ann, session.host));
+    if (painted.length) {
+        return nearestBox(painted, session.pointerY);
+    }
+    if (session.cm && !session.host.closest(".callout")) {
         const boxes = boxesBetween(session.cm, session.ann.innerFrom, session.ann.innerTo);
         if (boxes.length) {
             return nearestBox(boxes, session.pointerY);
@@ -1151,20 +1232,6 @@ function anchorBox(): Box | null {
             return null;
         }
         return { left: caret.left, right: caret.right, top: caret.top, bottom: caret.bottom };
-    }
-    if (!session.host.isConnected) {
-        return null;
-    }
-    const rects = lineFragments(
-        Array.from(session.host.getClientRects()).map((rect) => ({
-            left: rect.left,
-            right: rect.right,
-            top: rect.top,
-            bottom: rect.bottom,
-        }))
-    );
-    if (rects.length) {
-        return nearestBox(rects, session.pointerY);
     }
     return null;
 }
@@ -1270,7 +1337,7 @@ function highlightEdges(cm: EditorView, ann: AnnotationSpan, host: HTMLElement):
     const nodes: HTMLElement[] = [];
     const seen = new Set<HTMLElement>();
     const add = (node: HTMLElement): void => {
-        if (seen.has(node) || !node.isConnected) {
+        if (seen.has(node) || !node.isConnected || isAnnoBlock(node)) {
             return;
         }
         seen.add(node);
@@ -1278,6 +1345,9 @@ function highlightEdges(cm: EditorView, ann: AnnotationSpan, host: HTMLElement):
     };
     if (host.classList.contains("fh-anno")) {
         add(host);
+    }
+    for (const node of renderedAnnoNodes(ann, host)) {
+        add(node);
     }
     const id = (ann.id || host.getAttribute("data-fh-id") || "").trim();
     if (id) {

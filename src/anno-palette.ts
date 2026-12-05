@@ -100,6 +100,8 @@ export function annoPaletteCss(palette: AnnoPaletteColor[]): string {
         rules.push(
             `:is(.markdown-source-view, .markdown-preview-view, .markdown-rendered) .fh-anno[data-color="${id}"]{background-color:${light}}`,
             `body.theme-dark :is(.markdown-source-view, .markdown-preview-view, .markdown-rendered) .fh-anno[data-color="${id}"]{background-color:${dark}}`,
+            `:is(.markdown-source-view, .markdown-preview-view, .markdown-rendered) .callout .fh-anno[data-color="${id}"]{background-color:${light} !important}`,
+            `body.theme-dark :is(.markdown-source-view, .markdown-preview-view, .markdown-rendered) .callout .fh-anno[data-color="${id}"]{background-color:${dark} !important}`,
             `.fh-anno-preview.is-add[data-color="${id}"]{background:${light}}`,
             `body.theme-dark .fh-anno-preview.is-add[data-color="${id}"]{background:${dark}}`
         );
