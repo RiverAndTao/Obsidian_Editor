@@ -10,6 +10,7 @@ import {
     sanitizeColorId,
     type AnnoPaletteColor,
 } from "./anno-palette";
+import { clearCalloutMenuHint, rememberCalloutMenuHint } from "./editor-utils";
 import {
     limitsFromBlocks,
     previewSegments,
@@ -2631,6 +2632,48 @@ function renderedCalloutTarget(target: EventTarget | null): HTMLElement | null {
     return callout;
 }
 
+/** 右键时记下点中的那一块，菜单才能勾上当前 Callout，而不是光标碰巧停着的那一块。 */
+function rememberRenderedCalloutMenu(ev: MouseEvent): void {
+    const callout = renderedCalloutTarget(ev.target);
+    if (callout) {
+        const cm = EditorView.findFromDOM(callout);
+        if (!cm) {
+            clearCalloutMenuHint();
+            return;
+        }
+        try {
+            const pos = cm.posAtDOM(callout, 0);
+            const line = cm.state.doc.lineAt(pos).number - 1;
+            rememberCalloutMenuHint(line, callout.getAttribute("data-callout") || "");
+        } catch {
+            clearCalloutMenuHint();
+        }
+        return;
+    }
+
+    const el = ev.target instanceof Element ? ev.target : null;
+    const lineEl = el?.closest(".cm-line");
+    if (!(lineEl instanceof HTMLElement) || !lineEl.closest(".markdown-source-view")) {
+        clearCalloutMenuHint();
+        return;
+    }
+    if (lineEl.closest(".internal-embed, .markdown-embed, .popover, .hover-popover")) {
+        clearCalloutMenuHint();
+        return;
+    }
+    const cm = EditorView.findFromDOM(lineEl);
+    if (!cm) {
+        clearCalloutMenuHint();
+        return;
+    }
+    try {
+        const pos = cm.posAtDOM(lineEl, 0);
+        rememberCalloutMenuHint(cm.state.doc.lineAt(pos).number - 1, "");
+    } catch {
+        clearCalloutMenuHint();
+    }
+}
+
 /**
  * 单击、双击渲染中的 callout 只用来选文字，不把光标放进区块。
  * 事件不到编辑器，实时预览就不会切回编辑；浏览器自己的选词仍然保留。
@@ -2686,6 +2729,7 @@ export function installAnnotationHover(plugin: Plugin): void {
     plugin.registerDomEvent(document, "keydown", onKeyDown, true);
     plugin.registerDomEvent(document, "selectionchange", () => noteCalloutDomSelection());
     plugin.registerDomEvent(document, "pointerdown", () => clearCalloutSelectionCache(), true);
+    plugin.registerDomEvent(document, "contextmenu", rememberRenderedCalloutMenu, true);
     plugin.registerDomEvent(document, "pointerdown", keepRenderedCallout, true);
     plugin.registerDomEvent(document, "mousedown", keepRenderedCallout, true);
     plugin.registerDomEvent(document, "click", keepRenderedCallout, true);

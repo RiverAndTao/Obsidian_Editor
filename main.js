@@ -1094,6 +1094,155 @@ const CALLOUT_OPTIONS = [
     { type: "example", label: "Example 示例" },
     { type: "quote", label: "Quote 引用" },
 ];
+const CALLOUT_HEADER_TYPE_RE = /^(\s*(?:>\s*)+)\[!([\w-]+)\]/;
+function quoteDepth(line) {
+    const match = line.match(/^\s*((?:>\s*)+)/);
+    if (!match)
+        return 0;
+    return match[1].split(">").length - 1;
+}
+function calloutTypeOfLine(line) {
+    const match = line.match(CALLOUT_HEADER_TYPE_RE);
+    return match ? match[2].toLowerCase() : null;
+}
+function calloutTypeInText(text) {
+    for (const line of text.replace(/\r\n/g, "\n").split("\n")) {
+        const type = calloutTypeOfLine(line);
+        if (type)
+            return type;
+    }
+    return null;
+}
+/** 这一行所在的最内层 Callout 头。普通正文返回 null，避免把上面一块算进来。 */
+function findCalloutHeaderLine(editor, lineNo) {
+    if (lineNo < 0 || lineNo >= editor.lineCount())
+        return null;
+    const origin = editor.getLine(lineNo);
+    const cursorDepth = quoteDepth(origin);
+    if (cursorDepth === 0 && !calloutTypeOfLine(origin))
+        return null;
+    for (let l = lineNo; l >= 0; l--) {
+        const text = editor.getLine(l);
+        const depth = quoteDepth(text);
+        if (l !== lineNo && depth === 0)
+            break;
+        if (l !== lineNo && cursorDepth > 0 && depth > cursorDepth)
+            continue;
+        if (!calloutTypeOfLine(text))
+            continue;
+        if (l === lineNo || depth <= cursorDepth)
+            return l;
+    }
+    return null;
+}
+function selectedCalloutHeaderLine(editor) {
+    if (!calloutTypeInText(editor.getSelection()))
+        return null;
+    const from = editor.getCursor("from").line;
+    const to = editor.getCursor("to").line;
+    for (let l = from; l <= to; l++) {
+        if (calloutTypeOfLine(editor.getLine(l)))
+            return l;
+    }
+    return null;
+}
+/** 光标或选区里正在用的 Callout 类型。 */
+function currentCalloutType(editor) {
+    const selectedLine = selectedCalloutHeaderLine(editor);
+    if (selectedLine !== null)
+        return calloutTypeOfLine(editor.getLine(selectedLine));
+    const header = findCalloutHeaderLine(editor, editor.getCursor("from").line);
+    return header === null ? null : calloutTypeOfLine(editor.getLine(header));
+}
+let calloutMenuHint = null;
+/** 右键点在渲染出来的 Callout 上时，光标往往不在块内，先把这一块记下来。 */
+function rememberCalloutMenuHint(line, type) {
+    calloutMenuHint = { line, type: type.toLowerCase(), at: Date.now() };
+}
+function clearCalloutMenuHint() {
+    calloutMenuHint = null;
+}
+function consumeCalloutMenuHint() {
+    const hint = calloutMenuHint;
+    calloutMenuHint = null;
+    if (!hint || Date.now() - hint.at > 800)
+        return null;
+    return hint;
+}
+function headerLineOfType(editor, around, type) {
+    const wanted = type.toLowerCase();
+    const start = Math.max(0, around - 8);
+    const end = Math.min(editor.lineCount() - 1, around + 8);
+    let best = null;
+    let bestDist = Infinity;
+    for (let l = start; l <= end; l++) {
+        if (calloutTypeOfLine(editor.getLine(l)) !== wanted)
+            continue;
+        const dist = Math.abs(l - around);
+        if (dist < bestDist) {
+            best = l;
+            bestDist = dist;
+        }
+    }
+    return best;
+}
+function calloutMenuTarget(editor) {
+    var _a;
+    const hint = consumeCalloutMenuHint();
+    if (hint && hint.line >= 0) {
+        const line = hint.type ? headerLineOfType(editor, hint.line, hint.type) : null;
+        const header = line !== null && line !== void 0 ? line : findCalloutHeaderLine(editor, hint.line);
+        const type = (_a = (header !== null ? calloutTypeOfLine(editor.getLine(header)) : null)) !== null && _a !== void 0 ? _a : (hint.type || null);
+        return { type, line: header };
+    }
+    const selectedLine = selectedCalloutHeaderLine(editor);
+    if (selectedLine !== null) {
+        return { type: calloutTypeOfLine(editor.getLine(selectedLine)), line: selectedLine };
+    }
+    const header = findCalloutHeaderLine(editor, editor.getCursor("from").line);
+    if (header === null)
+        return { type: null, line: null };
+    return { type: calloutTypeOfLine(editor.getLine(header)), line: header };
+}
+function setCalloutTypeAtLine(editor, line, type) {
+    const text = editor.getLine(line);
+    const next = text.replace(/\[![\w-]+\]/, `[!${type}]`);
+    if (next === text)
+        return;
+    replaceRangeOnce(editor, next, { line, ch: 0 }, { line, ch: text.length });
+}
+/**
+ * 工具栏和右键里的标注类型。当前这块 Callout 会勾上。
+ * 点另一项就改这一块的类型；光标不在 Callout 里时仍按原来的方式包一层。
+ */
+function addCalloutTypeMenuItems(menu, editor, source) {
+    var _a, _b;
+    const target = source === "context" ? calloutMenuTarget(editor) : null;
+    const current = target ? target.type : currentCalloutType(editor);
+    const headerLine = (_b = (_a = target === null || target === void 0 ? void 0 : target.line) !== null && _a !== void 0 ? _a : selectedCalloutHeaderLine(editor)) !== null && _b !== void 0 ? _b : findCalloutHeaderLine(editor, editor.getCursor("from").line);
+    if (source === "context" && !current && editor.getSelection().length === 0)
+        return;
+    if (source === "context") {
+        menu.addSeparator();
+        menu.addItem((item) => {
+            item.setTitle("标注类型");
+            item.setIsLabel(true);
+        });
+    }
+    for (const option of CALLOUT_OPTIONS) {
+        menu.addItem((item) => {
+            item.setTitle(option.label);
+            item.setChecked(option.type === current);
+            item.onClick(() => {
+                if (headerLine !== null) {
+                    setCalloutTypeAtLine(editor, headerLine, option.type);
+                    return;
+                }
+                wrapCallout(editor, option.type);
+            });
+        });
+    }
+}
 const CALLOUT_HEADER_RE = /^>\s*\[![\w-]+\][+-]?(?:\s+.*)?\s*$/;
 const CALLOUT_BODY_RE = /^>\s?(.*)$/;
 function unwrapCalloutText(text, keepTitle = false) {
@@ -6813,6 +6962,48 @@ function renderedCalloutTarget(target) {
     }
     return callout;
 }
+/** 右键时记下点中的那一块，菜单才能勾上当前 Callout，而不是光标碰巧停着的那一块。 */
+function rememberRenderedCalloutMenu(ev) {
+    const callout = renderedCalloutTarget(ev.target);
+    if (callout) {
+        const cm = view.EditorView.findFromDOM(callout);
+        if (!cm) {
+            clearCalloutMenuHint();
+            return;
+        }
+        try {
+            const pos = cm.posAtDOM(callout, 0);
+            const line = cm.state.doc.lineAt(pos).number - 1;
+            rememberCalloutMenuHint(line, callout.getAttribute("data-callout") || "");
+        }
+        catch (_a) {
+            clearCalloutMenuHint();
+        }
+        return;
+    }
+    const el = ev.target instanceof Element ? ev.target : null;
+    const lineEl = el === null || el === void 0 ? void 0 : el.closest(".cm-line");
+    if (!(lineEl instanceof HTMLElement) || !lineEl.closest(".markdown-source-view")) {
+        clearCalloutMenuHint();
+        return;
+    }
+    if (lineEl.closest(".internal-embed, .markdown-embed, .popover, .hover-popover")) {
+        clearCalloutMenuHint();
+        return;
+    }
+    const cm = view.EditorView.findFromDOM(lineEl);
+    if (!cm) {
+        clearCalloutMenuHint();
+        return;
+    }
+    try {
+        const pos = cm.posAtDOM(lineEl, 0);
+        rememberCalloutMenuHint(cm.state.doc.lineAt(pos).number - 1, "");
+    }
+    catch (_b) {
+        clearCalloutMenuHint();
+    }
+}
 /**
  * 单击、双击渲染中的 callout 只用来选文字，不把光标放进区块。
  * 事件不到编辑器，实时预览就不会切回编辑；浏览器自己的选词仍然保留。
@@ -6868,6 +7059,7 @@ function installAnnotationHover(plugin) {
     plugin.registerDomEvent(document, "keydown", onKeyDown, true);
     plugin.registerDomEvent(document, "selectionchange", () => noteCalloutDomSelection());
     plugin.registerDomEvent(document, "pointerdown", () => clearCalloutSelectionCache(), true);
+    plugin.registerDomEvent(document, "contextmenu", rememberRenderedCalloutMenu, true);
     plugin.registerDomEvent(document, "pointerdown", keepRenderedCallout, true);
     plugin.registerDomEvent(document, "mousedown", keepRenderedCallout, true);
     plugin.registerDomEvent(document, "click", keepRenderedCallout, true);
@@ -7248,15 +7440,14 @@ class EditorToolbarManager {
             e.preventDefault();
             this.showCalloutMenu(btn, view);
         });
+        this.plugin.registerDomEvent(btn, "contextmenu", (e) => {
+            e.preventDefault();
+            this.showCalloutMenu(btn, view);
+        });
     }
     showCalloutMenu(anchor, view) {
         const menu = new ObsidianApi.Menu();
-        for (const option of CALLOUT_OPTIONS) {
-            menu.addItem((item) => {
-                item.setTitle(option.label);
-                item.onClick(() => wrapCallout(view.editor, option.type));
-            });
-        }
+        addCalloutTypeMenuItems(menu, view.editor, "toolbar");
         menu.showAtPosition({
             x: anchor.getBoundingClientRect().left,
             y: anchor.getBoundingClientRect().top - 4,
@@ -11116,6 +11307,7 @@ class FormatHotkeysPlugin extends ObsidianApi.Plugin {
             }));
             this.registerEvent(this.app.workspace.on("editor-menu", (menu, editor, view) => {
                 addAnnotationMenuItems(menu, this.app, editor);
+                addCalloutTypeMenuItems(menu, editor, "context");
                 if (!view.file)
                     return;
                 menu.addSeparator();

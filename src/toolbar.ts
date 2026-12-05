@@ -6,10 +6,9 @@ import {
     convertBlockMathToInlineAndJoin,
     normalizePunctuation,
     wrapCallout,
+    addCalloutTypeMenuItems,
     removeCallout,
     convertHtmlTableToMarkdown,
-    CALLOUT_OPTIONS,
-    CalloutType,
     toggleBold,
     flattenSelectionToBold,
     removeRedInSelection,
@@ -216,16 +215,15 @@ export class EditorToolbarManager {
             e.preventDefault();
             this.showCalloutMenu(btn, view);
         });
+        this.plugin.registerDomEvent(btn, "contextmenu", (e) => {
+            e.preventDefault();
+            this.showCalloutMenu(btn, view);
+        });
     }
 
     private showCalloutMenu(anchor: HTMLElement, view: MarkdownView): void {
         const menu = new Menu();
-        for (const option of CALLOUT_OPTIONS) {
-            menu.addItem((item) => {
-                item.setTitle(option.label);
-                item.onClick(() => wrapCallout(view.editor, option.type as CalloutType));
-            });
-        }
+        addCalloutTypeMenuItems(menu, view.editor, "toolbar");
         menu.showAtPosition({
             x: anchor.getBoundingClientRect().left,
             y: anchor.getBoundingClientRect().top - 4,

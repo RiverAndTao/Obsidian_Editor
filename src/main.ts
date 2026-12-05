@@ -10,6 +10,7 @@ import {
     convertBlockMathToInlineAndJoin,
     normalizePunctuation,
     wrapCallout,
+    addCalloutTypeMenuItems,
     removeCallout,
     convertHtmlTableToMarkdown,
     toggleBold,
@@ -357,6 +358,7 @@ export default class FormatHotkeysPlugin extends Plugin {
         this.registerEvent(
             this.app.workspace.on("editor-menu", (menu, editor, view) => {
                 addAnnotationMenuItems(menu, this.app, editor);
+                addCalloutTypeMenuItems(menu, editor, "context");
                 if (!view.file) return;
                 menu.addSeparator();
                 addBlockLinkMenuItems(menu, this.app, editor, view.file);
