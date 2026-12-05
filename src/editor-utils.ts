@@ -382,9 +382,19 @@ export function normalizePunctuation(editor: Editor): void {
     editor.setCursor({ line: newLine, ch: remaining });
 }
 
-export type CalloutType = "tip" | "note" | "info" | "warning" | "important" | "question" | "example" | "quote";
+export type CalloutType =
+    | "term"
+    | "tip"
+    | "note"
+    | "info"
+    | "warning"
+    | "important"
+    | "question"
+    | "example"
+    | "quote";
 
 export const CALLOUT_OPTIONS: { type: CalloutType; label: string }[] = [
+    { type: "term", label: "概念" },
     { type: "tip", label: "Tip 提示" },
     { type: "note", label: "Note 笔记" },
     { type: "info", label: "Info 信息" },
@@ -398,7 +408,7 @@ export const CALLOUT_OPTIONS: { type: CalloutType; label: string }[] = [
 const CALLOUT_HEADER_RE = /^>\s*\[![\w-]+\][+-]?(?:\s+.*)?\s*$/;
 const CALLOUT_BODY_RE = /^>\s?(.*)$/;
 
-function unwrapCalloutText(text: string): string | null {
+function unwrapCalloutText(text: string, keepTitle = false): string | null {
     const lines = text.replace(/\r\n/g, "\n").split("\n");
     let start = 0;
     while (start < lines.length && lines[start].trim() === "") {
@@ -408,15 +418,91 @@ function unwrapCalloutText(text: string): string | null {
         return null;
     }
 
+    const titleMatch = lines[start].match(/^>\s*\[![\w-]+\][+-]?(?:\s+(.*?))?\s*$/);
+    const title = (titleMatch?.[1] ?? "").trim();
     const body = lines.slice(start + 1).map((line) => {
         const match = line.match(CALLOUT_BODY_RE);
         return match ? match[1] : line;
     });
+    if (keepTitle && title.length > 0) {
+        return [title, ...body].join("\n");
+    }
     return body.join("\n");
+}
+
+function stripOneQuote(line: string): string {
+    return line.replace(/^>\s?/, "");
+}
+
+function asQuoteLine(content: string): string {
+    return content.trim().length > 0 ? `> ${content}` : ">";
+}
+
+/**
+ * 概念：标题写在 `[!term]` 同一行，介绍写在下面的引用行。
+ * 选中多行时第一行是概念名，其余是介绍。
+ */
+function wrapTermCallout(editor: Editor): void {
+    const selected = editor.getSelection();
+    const from = editor.getCursor("from");
+    const prefix = "> [!term] ";
+
+    if (selected.length > 0) {
+        const unwrapped = unwrapCalloutText(selected, true);
+        if (unwrapped !== null) {
+            editor.replaceSelection(unwrapped);
+            return;
+        }
+
+        const lines = selected.replace(/\r\n/g, "\n").split("\n");
+        let start = 0;
+        while (start < lines.length && lines[start].trim() === "") start++;
+        const titleSource = start < lines.length ? stripOneQuote(lines[start]).trim() : "";
+        const rest = lines.slice(start + 1);
+        const title = titleSource || "概念名";
+        const body = (rest.length > 0 ? rest : [""]).map((line) => asQuoteLine(stripOneQuote(line)));
+        editor.replaceSelection(`${prefix}${title}\n${body.join("\n")}`);
+        if (!titleSource) {
+            editor.setSelection(
+                { line: from.line, ch: prefix.length },
+                { line: from.line, ch: prefix.length + title.length }
+            );
+            return;
+        }
+        if (rest.length === 0 && from.ch === 0) {
+            editor.setCursor({ line: from.line + 1, ch: 2 });
+        }
+        return;
+    }
+
+    const line = editor.getLine(from.line);
+    if (CALLOUT_HEADER_RE.test(line)) {
+        editor.replaceRange("\n> ", { line: from.line, ch: line.length });
+        editor.setCursor({ line: from.line + 1, ch: 2 });
+        return;
+    }
+
+    const plain = stripOneQuote(line).trim();
+    if (!plain) {
+        const title = "概念名";
+        editor.replaceRange(`${prefix}${title}\n> `, { line: from.line, ch: 0 }, { line: from.line, ch: line.length });
+        editor.setSelection(
+            { line: from.line, ch: prefix.length },
+            { line: from.line, ch: prefix.length + title.length }
+        );
+        return;
+    }
+
+    editor.replaceRange(`${prefix}${plain}\n> `, { line: from.line, ch: 0 }, { line: from.line, ch: line.length });
+    editor.setCursor({ line: from.line + 1, ch: 2 });
 }
 
 /** 将选中文字包成 Callout（默认 tip）；已是 Callout 则取消 */
 export function wrapCallout(editor: Editor, type: CalloutType = "tip"): void {
+    if (type === "term") {
+        wrapTermCallout(editor);
+        return;
+    }
     const selected = editor.getSelection();
     const from = editor.getCursor("from");
 

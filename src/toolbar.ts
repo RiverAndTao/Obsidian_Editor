@@ -209,7 +209,7 @@ export class EditorToolbarManager {
             cls: "format-hotkeys-toolbar-btn format-hotkeys-callout-btn",
             text: "提示",
         });
-        btn.setAttr("aria-label", "添加提示 Callout（点击选类型，默认 tip）");
+        btn.setAttr("aria-label", "添加 Callout：概念、提示等");
 
         this.plugin.registerDomEvent(btn, "mousedown", (e) => e.preventDefault());
         this.plugin.registerDomEvent(btn, "click", (e) => {

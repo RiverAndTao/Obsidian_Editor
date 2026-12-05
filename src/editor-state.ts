@@ -14,33 +14,137 @@ export interface EditorStateSnapshot {
     lastModified?: number;
 }
 
-/** 读取当前源码视图的光标与滚动位置（参考 remember-cursor-position 插件的成熟读取方式） */
+interface CmLike {
+    scrollDOM: HTMLElement;
+    coordsAtPos: (pos: number) => { top: number; bottom: number } | null;
+    state: { selection: { main: { head: number } } };
+}
+
+function safeEditor(view: MarkdownView): Editor | null {
+    try {
+        return view.editor ?? null;
+    } catch {
+        return null;
+    }
+}
+
+function currentMode(view: MarkdownView): { getScroll?: () => number; applyScroll?: (scroll: number) => void } | null {
+    return (view as unknown as { currentMode?: { getScroll?: () => number; applyScroll?: (scroll: number) => void } })
+        .currentMode ?? null;
+}
+
+/** 读取当前源码视图的光标与滚动位置（滚动值与 currentMode.getScroll / applyScroll 同一单位） */
 export function readViewState(view: MarkdownView): EditorStateSnapshot {
     const state: EditorStateSnapshot = {};
-
-    // 滚动：从编辑器模式读取，Obsidian 官方状态保存也用它
-    const mode = (view as unknown as { currentMode?: { getScroll?: () => number } }).currentMode;
+    const mode = currentMode(view);
     const scroll = mode?.getScroll?.();
     if (scroll !== undefined && !isNaN(scroll)) {
         state.scroll = Number(scroll.toFixed(4));
     }
 
-    const editor = view.editor;
+    const editor = safeEditor(view);
     if (editor) {
-        const from = editor.getCursor("anchor");
-        const to = editor.getCursor("head");
-        if (from && to) {
-            state.cursor = {
-                from: { line: from.line, ch: from.ch },
-                to: { line: to.line, ch: to.ch },
-            };
+        try {
+            const from = editor.getCursor("anchor");
+            const to = editor.getCursor("head");
+            if (from && to) {
+                state.cursor = {
+                    from: { line: from.line, ch: from.ch },
+                    to: { line: to.line, ch: to.ch },
+                };
+            }
+        } catch {
+            // 阅读模式没有可读写的光标
         }
     }
 
     return state;
 }
 
-/** 把保存的光标位置钳制到当前文档实际范围内（文件被改短或套用到别的视图时不至于抛 RangeError） */
+export function editorLineCount(view: MarkdownView): number {
+    const editor = safeEditor(view);
+    if (!editor) return 0;
+    try {
+        return editor.lineCount();
+    } catch {
+        return 0;
+    }
+}
+
+/** 光标在文首且滚动也在顶部：编辑器刚打开、内容还没摆好时的样子 */
+export function looksLikeDocTop(state: EditorStateSnapshot): boolean {
+    const line = state.cursor?.from.line ?? 0;
+    const ch = state.cursor?.from.ch ?? 0;
+    const toLine = state.cursor?.to.line ?? line;
+    const toCh = state.cursor?.to.ch ?? ch;
+    const scroll = state.scroll ?? 0;
+    return line === 0 && ch === 0 && toLine === 0 && toCh === 0 && Math.abs(scroll) < 0.05;
+}
+
+/**
+ * 文档是否已经加载到能放下目标光标。
+ * 冷启动时编辑器会先报 1 个空行，这时套位置会把光标钳到文首。
+ */
+export function editorReadyForRestore(view: MarkdownView, state: EditorStateSnapshot): boolean {
+    const editor = safeEditor(view);
+    const targetLine = state.cursor ? Math.max(state.cursor.from.line, state.cursor.to.line) : 0;
+
+    if (!editor) {
+        if (targetLine > 0) return false;
+        return view.containerEl.clientHeight > 0;
+    }
+
+    const count = editorLineCount(view);
+    if (count <= 0) return false;
+    let firstLine = "";
+    try {
+        firstLine = editor.getLine(0) ?? "";
+    } catch {
+        return false;
+    }
+    if (targetLine > 0 && count === 1 && firstLine === "") return false;
+    if (targetLine > count + 1) return false;
+
+    if ((state.scroll ?? 0) > 80) {
+        const scroller = view.containerEl.querySelector(".cm-scroller");
+        if (scroller instanceof HTMLElement && scroller.clientHeight > 0) {
+            if (scroller.scrollHeight <= scroller.clientHeight + 2) return false;
+        }
+    }
+    return true;
+}
+
+function lineLanded(want: number, got: number, lineCount: number): boolean {
+    if (got === want) return true;
+    const last = Math.max(0, lineCount - 1);
+    // 文件比上次记录短，且已经不是“还在加载的空文档”
+    return lineCount > 1 && want > last && got === last;
+}
+
+/** 读回来的光标是否已经落在目标行（文件变短时允许钳到最后一行） */
+export function positionLanded(actual: EditorStateSnapshot, target: EditorStateSnapshot, lineCount: number): boolean {
+    if (!target.cursor) return true;
+    if (!actual.cursor || lineCount <= 0) return false;
+    const linesOk =
+        lineLanded(target.cursor.from.line, actual.cursor.from.line, lineCount) &&
+        lineLanded(target.cursor.to.line, actual.cursor.to.line, lineCount);
+    if (!linesOk) return false;
+    // 光标行对了，但滚动仍贴在文首、记录却明显不在文首：视图还没滚过去
+    if ((target.scroll ?? 0) > 1 && Math.abs(actual.scroll ?? 0) < 0.05 && target.cursor.from.line > 3) {
+        return false;
+    }
+    return true;
+}
+
+/** 光标行和滚动都已到位，并且光标真的在视野里 */
+export function restoreSettled(view: MarkdownView, target: EditorStateSnapshot): boolean {
+    if (!positionLanded(readViewState(view), target, editorLineCount(view))) return false;
+    const editor = safeEditor(view);
+    if (!editor) return true;
+    return cursorVisible(editor);
+}
+
+/** 把保存的光标位置钳制到当前文档实际范围内 */
 function clampPos(editor: Editor, pos: CursorPos): CursorPos {
     const lineCount = editor.lineCount();
     if (lineCount <= 0) return { line: 0, ch: 0 };
@@ -50,30 +154,52 @@ function clampPos(editor: Editor, pos: CursorPos): CursorPos {
     return { line, ch };
 }
 
-/** 恢复视图状态：选区/光标 + 滚动 */
-export function applyViewState(view: MarkdownView, state: EditorStateSnapshot): void {
-    const editor = view.editor;
+function applyScroll(view: MarkdownView, scroll: number): void {
+    const mode = currentMode(view);
     try {
-        if (state.scroll !== undefined) {
-            // 用 Obsidian 官方的 ephemeral state 机制设置滚动，比 editor.setScroll 可靠
-            view.setEphemeralState({ scroll: state.scroll });
-            if (state.cursor && editor) {
-                // 有明确滚动位置时只恢复光标，不主动滚动：保存时光标本就在该视野内，
-                // 再调用 scrollIntoView 会把（位于顶部的）光标重新拉回视野，覆盖刚恢复的滚动
-                editor.setSelection(
-                    clampPos(editor, state.cursor.from),
-                    clampPos(editor, state.cursor.to)
-                );
-            }
-            return;
+        mode?.applyScroll?.(scroll);
+    } catch {
+        // 视图还没挂上滚动容器
+    }
+    try {
+        view.setEphemeralState({ scroll });
+    } catch {
+        // 忽略
+    }
+}
+
+function cursorVisible(editor: Editor): boolean {
+    const cm = (editor as unknown as { cm?: CmLike }).cm;
+    if (!cm?.scrollDOM || typeof cm.coordsAtPos !== "function") return true;
+    const head = cm.state?.selection?.main?.head;
+    if (typeof head !== "number") return true;
+    const coords = cm.coordsAtPos(head);
+    // 量不到坐标时不拦恢复：行号和滚动已经对上，就当作到位
+    if (!coords) return true;
+    const box = cm.scrollDOM.getBoundingClientRect();
+    if (box.height < 8) return false;
+    return coords.bottom > box.top + 4 && coords.top < box.bottom - 4;
+}
+
+/** 恢复视图状态：先滚动，再放光标；光标仍在视野外时才最小滚动把它拉进来 */
+export function applyViewState(view: MarkdownView, state: EditorStateSnapshot): void {
+    const editor = safeEditor(view);
+    try {
+        if (state.scroll !== undefined && !isNaN(state.scroll)) {
+            applyScroll(view, state.scroll);
         }
 
         if (state.cursor && editor) {
             const from = clampPos(editor, state.cursor.from);
             const to = clampPos(editor, state.cursor.to);
             editor.setSelection(from, to);
-            // 没有保存滚动时才兜底：center=false 仅在光标不在视野内时最小滚动
-            editor.scrollIntoView({ from, to }, false);
+            // setSelection 会把光标滚进视野，盖掉刚恢复的滚动，所以再设一次
+            if (state.scroll !== undefined && !isNaN(state.scroll)) {
+                applyScroll(view, state.scroll);
+            }
+            if (!cursorVisible(editor)) {
+                editor.scrollIntoView({ from, to }, false);
+            }
         }
     } catch (e) {
         console.warn("Format Hotkeys: 恢复编辑位置失败", e);

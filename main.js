@@ -1084,6 +1084,7 @@ function normalizePunctuation(editor) {
     editor.setCursor({ line: newLine, ch: remaining });
 }
 const CALLOUT_OPTIONS = [
+    { type: "term", label: "概念" },
     { type: "tip", label: "Tip 提示" },
     { type: "note", label: "Note 笔记" },
     { type: "info", label: "Info 信息" },
@@ -1095,7 +1096,8 @@ const CALLOUT_OPTIONS = [
 ];
 const CALLOUT_HEADER_RE = /^>\s*\[![\w-]+\][+-]?(?:\s+.*)?\s*$/;
 const CALLOUT_BODY_RE = /^>\s?(.*)$/;
-function unwrapCalloutText(text) {
+function unwrapCalloutText(text, keepTitle = false) {
+    var _a;
     const lines = text.replace(/\r\n/g, "\n").split("\n");
     let start = 0;
     while (start < lines.length && lines[start].trim() === "") {
@@ -1104,14 +1106,77 @@ function unwrapCalloutText(text) {
     if (start >= lines.length || !CALLOUT_HEADER_RE.test(lines[start])) {
         return null;
     }
+    const titleMatch = lines[start].match(/^>\s*\[![\w-]+\][+-]?(?:\s+(.*?))?\s*$/);
+    const title = ((_a = titleMatch === null || titleMatch === void 0 ? void 0 : titleMatch[1]) !== null && _a !== void 0 ? _a : "").trim();
     const body = lines.slice(start + 1).map((line) => {
         const match = line.match(CALLOUT_BODY_RE);
         return match ? match[1] : line;
     });
+    if (keepTitle && title.length > 0) {
+        return [title, ...body].join("\n");
+    }
     return body.join("\n");
+}
+function stripOneQuote(line) {
+    return line.replace(/^>\s?/, "");
+}
+function asQuoteLine(content) {
+    return content.trim().length > 0 ? `> ${content}` : ">";
+}
+/**
+ * 概念：标题写在 `[!term]` 同一行，介绍写在下面的引用行。
+ * 选中多行时第一行是概念名，其余是介绍。
+ */
+function wrapTermCallout(editor) {
+    const selected = editor.getSelection();
+    const from = editor.getCursor("from");
+    const prefix = "> [!term] ";
+    if (selected.length > 0) {
+        const unwrapped = unwrapCalloutText(selected, true);
+        if (unwrapped !== null) {
+            editor.replaceSelection(unwrapped);
+            return;
+        }
+        const lines = selected.replace(/\r\n/g, "\n").split("\n");
+        let start = 0;
+        while (start < lines.length && lines[start].trim() === "")
+            start++;
+        const titleSource = start < lines.length ? stripOneQuote(lines[start]).trim() : "";
+        const rest = lines.slice(start + 1);
+        const title = titleSource || "概念名";
+        const body = (rest.length > 0 ? rest : [""]).map((line) => asQuoteLine(stripOneQuote(line)));
+        editor.replaceSelection(`${prefix}${title}\n${body.join("\n")}`);
+        if (!titleSource) {
+            editor.setSelection({ line: from.line, ch: prefix.length }, { line: from.line, ch: prefix.length + title.length });
+            return;
+        }
+        if (rest.length === 0 && from.ch === 0) {
+            editor.setCursor({ line: from.line + 1, ch: 2 });
+        }
+        return;
+    }
+    const line = editor.getLine(from.line);
+    if (CALLOUT_HEADER_RE.test(line)) {
+        editor.replaceRange("\n> ", { line: from.line, ch: line.length });
+        editor.setCursor({ line: from.line + 1, ch: 2 });
+        return;
+    }
+    const plain = stripOneQuote(line).trim();
+    if (!plain) {
+        const title = "概念名";
+        editor.replaceRange(`${prefix}${title}\n> `, { line: from.line, ch: 0 }, { line: from.line, ch: line.length });
+        editor.setSelection({ line: from.line, ch: prefix.length }, { line: from.line, ch: prefix.length + title.length });
+        return;
+    }
+    editor.replaceRange(`${prefix}${plain}\n> `, { line: from.line, ch: 0 }, { line: from.line, ch: line.length });
+    editor.setCursor({ line: from.line + 1, ch: 2 });
 }
 /** 将选中文字包成 Callout（默认 tip）；已是 Callout 则取消 */
 function wrapCallout(editor, type = "tip") {
+    if (type === "term") {
+        wrapTermCallout(editor);
+        return;
+    }
     const selected = editor.getSelection();
     const from = editor.getCursor("from");
     if (selected.length > 0) {
@@ -6153,7 +6218,7 @@ class EditorToolbarManager {
             cls: "format-hotkeys-toolbar-btn format-hotkeys-callout-btn",
             text: "提示",
         });
-        btn.setAttr("aria-label", "添加提示 Callout（点击选类型，默认 tip）");
+        btn.setAttr("aria-label", "添加 Callout：概念、提示等");
         this.plugin.registerDomEvent(btn, "mousedown", (e) => e.preventDefault());
         this.plugin.registerDomEvent(btn, "click", (e) => {
             e.preventDefault();
@@ -6278,30 +6343,138 @@ class EditorToolbarManager {
     }
 }
 
-/** 读取当前源码视图的光标与滚动位置（参考 remember-cursor-position 插件的成熟读取方式） */
+function safeEditor(view) {
+    var _a;
+    try {
+        return (_a = view.editor) !== null && _a !== void 0 ? _a : null;
+    }
+    catch (_b) {
+        return null;
+    }
+}
+function currentMode(view) {
+    var _a;
+    return (_a = view
+        .currentMode) !== null && _a !== void 0 ? _a : null;
+}
+/** 读取当前源码视图的光标与滚动位置（滚动值与 currentMode.getScroll / applyScroll 同一单位） */
 function readViewState(view) {
     var _a;
     const state = {};
-    // 滚动：从编辑器模式读取，Obsidian 官方状态保存也用它
-    const mode = view.currentMode;
+    const mode = currentMode(view);
     const scroll = (_a = mode === null || mode === void 0 ? void 0 : mode.getScroll) === null || _a === void 0 ? void 0 : _a.call(mode);
     if (scroll !== undefined && !isNaN(scroll)) {
         state.scroll = Number(scroll.toFixed(4));
     }
-    const editor = view.editor;
+    const editor = safeEditor(view);
     if (editor) {
-        const from = editor.getCursor("anchor");
-        const to = editor.getCursor("head");
-        if (from && to) {
-            state.cursor = {
-                from: { line: from.line, ch: from.ch },
-                to: { line: to.line, ch: to.ch },
-            };
+        try {
+            const from = editor.getCursor("anchor");
+            const to = editor.getCursor("head");
+            if (from && to) {
+                state.cursor = {
+                    from: { line: from.line, ch: from.ch },
+                    to: { line: to.line, ch: to.ch },
+                };
+            }
+        }
+        catch (_b) {
+            // 阅读模式没有可读写的光标
         }
     }
     return state;
 }
-/** 把保存的光标位置钳制到当前文档实际范围内（文件被改短或套用到别的视图时不至于抛 RangeError） */
+function editorLineCount(view) {
+    const editor = safeEditor(view);
+    if (!editor)
+        return 0;
+    try {
+        return editor.lineCount();
+    }
+    catch (_a) {
+        return 0;
+    }
+}
+/** 光标在文首且滚动也在顶部：编辑器刚打开、内容还没摆好时的样子 */
+function looksLikeDocTop(state) {
+    var _a, _b, _c, _d, _e, _f, _g, _h, _j;
+    const line = (_b = (_a = state.cursor) === null || _a === void 0 ? void 0 : _a.from.line) !== null && _b !== void 0 ? _b : 0;
+    const ch = (_d = (_c = state.cursor) === null || _c === void 0 ? void 0 : _c.from.ch) !== null && _d !== void 0 ? _d : 0;
+    const toLine = (_f = (_e = state.cursor) === null || _e === void 0 ? void 0 : _e.to.line) !== null && _f !== void 0 ? _f : line;
+    const toCh = (_h = (_g = state.cursor) === null || _g === void 0 ? void 0 : _g.to.ch) !== null && _h !== void 0 ? _h : ch;
+    const scroll = (_j = state.scroll) !== null && _j !== void 0 ? _j : 0;
+    return line === 0 && ch === 0 && toLine === 0 && toCh === 0 && Math.abs(scroll) < 0.05;
+}
+/**
+ * 文档是否已经加载到能放下目标光标。
+ * 冷启动时编辑器会先报 1 个空行，这时套位置会把光标钳到文首。
+ */
+function editorReadyForRestore(view, state) {
+    var _a, _b;
+    const editor = safeEditor(view);
+    const targetLine = state.cursor ? Math.max(state.cursor.from.line, state.cursor.to.line) : 0;
+    if (!editor) {
+        if (targetLine > 0)
+            return false;
+        return view.containerEl.clientHeight > 0;
+    }
+    const count = editorLineCount(view);
+    if (count <= 0)
+        return false;
+    let firstLine = "";
+    try {
+        firstLine = (_a = editor.getLine(0)) !== null && _a !== void 0 ? _a : "";
+    }
+    catch (_c) {
+        return false;
+    }
+    if (targetLine > 0 && count === 1 && firstLine === "")
+        return false;
+    if (targetLine > count + 1)
+        return false;
+    if (((_b = state.scroll) !== null && _b !== void 0 ? _b : 0) > 80) {
+        const scroller = view.containerEl.querySelector(".cm-scroller");
+        if (scroller instanceof HTMLElement && scroller.clientHeight > 0) {
+            if (scroller.scrollHeight <= scroller.clientHeight + 2)
+                return false;
+        }
+    }
+    return true;
+}
+function lineLanded(want, got, lineCount) {
+    if (got === want)
+        return true;
+    const last = Math.max(0, lineCount - 1);
+    // 文件比上次记录短，且已经不是“还在加载的空文档”
+    return lineCount > 1 && want > last && got === last;
+}
+/** 读回来的光标是否已经落在目标行（文件变短时允许钳到最后一行） */
+function positionLanded(actual, target, lineCount) {
+    var _a, _b;
+    if (!target.cursor)
+        return true;
+    if (!actual.cursor || lineCount <= 0)
+        return false;
+    const linesOk = lineLanded(target.cursor.from.line, actual.cursor.from.line, lineCount) &&
+        lineLanded(target.cursor.to.line, actual.cursor.to.line, lineCount);
+    if (!linesOk)
+        return false;
+    // 光标行对了，但滚动仍贴在文首、记录却明显不在文首：视图还没滚过去
+    if (((_a = target.scroll) !== null && _a !== void 0 ? _a : 0) > 1 && Math.abs((_b = actual.scroll) !== null && _b !== void 0 ? _b : 0) < 0.05 && target.cursor.from.line > 3) {
+        return false;
+    }
+    return true;
+}
+/** 光标行和滚动都已到位，并且光标真的在视野里 */
+function restoreSettled(view, target) {
+    if (!positionLanded(readViewState(view), target, editorLineCount(view)))
+        return false;
+    const editor = safeEditor(view);
+    if (!editor)
+        return true;
+    return cursorVisible(editor);
+}
+/** 把保存的光标位置钳制到当前文档实际范围内 */
 function clampPos(editor, pos) {
     var _a;
     const lineCount = editor.lineCount();
@@ -6312,26 +6485,57 @@ function clampPos(editor, pos) {
     const ch = Math.max(0, Math.min(pos.ch, length));
     return { line, ch };
 }
-/** 恢复视图状态：选区/光标 + 滚动 */
-function applyViewState(view, state) {
-    const editor = view.editor;
+function applyScroll(view, scroll) {
+    var _a;
+    const mode = currentMode(view);
     try {
-        if (state.scroll !== undefined) {
-            // 用 Obsidian 官方的 ephemeral state 机制设置滚动，比 editor.setScroll 可靠
-            view.setEphemeralState({ scroll: state.scroll });
-            if (state.cursor && editor) {
-                // 有明确滚动位置时只恢复光标，不主动滚动：保存时光标本就在该视野内，
-                // 再调用 scrollIntoView 会把（位于顶部的）光标重新拉回视野，覆盖刚恢复的滚动
-                editor.setSelection(clampPos(editor, state.cursor.from), clampPos(editor, state.cursor.to));
-            }
-            return;
+        (_a = mode === null || mode === void 0 ? void 0 : mode.applyScroll) === null || _a === void 0 ? void 0 : _a.call(mode, scroll);
+    }
+    catch (_b) {
+        // 视图还没挂上滚动容器
+    }
+    try {
+        view.setEphemeralState({ scroll });
+    }
+    catch (_c) {
+        // 忽略
+    }
+}
+function cursorVisible(editor) {
+    var _a, _b, _c;
+    const cm = editor.cm;
+    if (!(cm === null || cm === void 0 ? void 0 : cm.scrollDOM) || typeof cm.coordsAtPos !== "function")
+        return true;
+    const head = (_c = (_b = (_a = cm.state) === null || _a === void 0 ? void 0 : _a.selection) === null || _b === void 0 ? void 0 : _b.main) === null || _c === void 0 ? void 0 : _c.head;
+    if (typeof head !== "number")
+        return true;
+    const coords = cm.coordsAtPos(head);
+    // 量不到坐标时不拦恢复：行号和滚动已经对上，就当作到位
+    if (!coords)
+        return true;
+    const box = cm.scrollDOM.getBoundingClientRect();
+    if (box.height < 8)
+        return false;
+    return coords.bottom > box.top + 4 && coords.top < box.bottom - 4;
+}
+/** 恢复视图状态：先滚动，再放光标；光标仍在视野外时才最小滚动把它拉进来 */
+function applyViewState(view, state) {
+    const editor = safeEditor(view);
+    try {
+        if (state.scroll !== undefined && !isNaN(state.scroll)) {
+            applyScroll(view, state.scroll);
         }
         if (state.cursor && editor) {
             const from = clampPos(editor, state.cursor.from);
             const to = clampPos(editor, state.cursor.to);
             editor.setSelection(from, to);
-            // 没有保存滚动时才兜底：center=false 仅在光标不在视野内时最小滚动
-            editor.scrollIntoView({ from, to }, false);
+            // setSelection 会把光标滚进视野，盖掉刚恢复的滚动，所以再设一次
+            if (state.scroll !== undefined && !isNaN(state.scroll)) {
+                applyScroll(view, state.scroll);
+            }
+            if (!cursorVisible(editor)) {
+                editor.scrollIntoView({ from, to }, false);
+            }
         }
     }
     catch (e) {
@@ -6353,6 +6557,87 @@ function statesEqual(a, b) {
     if (a.scroll !== b.scroll)
         return false;
     return true;
+}
+
+const TERM_HEADER_RE = /^(\s*(?:>\s*)+)\[!(?:term|concept|def)\][+-]?[ \t]*(.*)$/i;
+const TERM_PREFIX_RE = /^(\s*(?:>\s*)+\[!(?:term|concept|def)\][+-]?[ \t]*)/i;
+function isFence(text) {
+    return /^\s*(?:```|~~~)/.test(text);
+}
+function isQuoteLine(text) {
+    return /^\s*>/.test(text);
+}
+function livePreview(view) {
+    var _a;
+    return Boolean((_a = view.dom.closest(".markdown-source-view")) === null || _a === void 0 ? void 0 : _a.classList.contains("is-live-preview"));
+}
+/**
+ * 源码模式（非实时预览）下给概念 callout 打上行类。
+ * 实时预览由 .callout[data-callout="term"] 的样式负责，这里不再叠一层。
+ */
+function buildTermDecos(doc) {
+    const builder = new state.RangeSetBuilder();
+    const title = view.Decoration.line({ class: "fh-term-title" });
+    const body = view.Decoration.line({ class: "fh-term-body" });
+    const bodyEnd = view.Decoration.line({ class: "fh-term-body fh-term-body-end" });
+    const syntax = view.Decoration.mark({ class: "fh-term-syntax" });
+    let inFence = false;
+    let i = 1;
+    while (i <= doc.lines) {
+        const line = doc.line(i);
+        if (isFence(line.text)) {
+            inFence = !inFence;
+            i += 1;
+            continue;
+        }
+        if (inFence || !TERM_HEADER_RE.test(line.text)) {
+            i += 1;
+            continue;
+        }
+        builder.add(line.from, line.from, title);
+        const prefix = TERM_PREFIX_RE.exec(line.text);
+        if (prefix && prefix[1].length > 0) {
+            builder.add(line.from, line.from + prefix[1].length, syntax);
+        }
+        let end = i;
+        let j = i + 1;
+        while (j <= doc.lines) {
+            const next = doc.line(j);
+            if (!isQuoteLine(next.text) || TERM_HEADER_RE.test(next.text))
+                break;
+            end = j;
+            j += 1;
+        }
+        for (let k = i + 1; k <= end; k += 1) {
+            const bodyLine = doc.line(k);
+            builder.add(bodyLine.from, bodyLine.from, k === end ? bodyEnd : body);
+        }
+        i = Math.max(j, i + 1);
+    }
+    return builder.finish();
+}
+function createTermCalloutExtension() {
+    return view.ViewPlugin.fromClass(class {
+        constructor(view$1) {
+            this.live = livePreview(view$1);
+            this.deco = this.live ? view.Decoration.none : buildTermDecos(view$1.state.doc);
+        }
+        update(update) {
+            const live = livePreview(update.view);
+            if (live) {
+                this.live = true;
+                if (this.deco.size)
+                    this.deco = view.Decoration.none;
+                return;
+            }
+            if (this.live || update.docChanged) {
+                this.live = false;
+                this.deco = buildTermDecos(update.state.doc);
+            }
+        }
+    }, {
+        decorations: (plugin) => plugin.deco,
+    });
 }
 
 /**
@@ -9040,19 +9325,27 @@ class BlockAliasModal extends ObsidianApi.Modal {
 const RED_OPEN = '<font color="#ff0000">';
 const RED_CLOSE = "</font>";
 /**
- * 编辑进度保存/恢复（参考 MIT 协议插件 dy-sh/obsidian-remember-cursor-position 的成熟实现）：
- * - 保存：每 100ms 轮询当前文件的光标/滚动，变化即写入内存 db（任何时刻都最新）；
- * - 落盘：每 5s 周期写独立 json 文件，Obsidian 退出（quit 事件）与插件卸载时再强制写一次；
- * - 恢复：监听 file-open 事件，延迟等编辑器就绪后套用状态；
- * - 会话内再按“窗格(leaf)”记一层，双栏打开同一/不同文件时互不覆盖；
- * - 恢复是异步的：用 token + 视图校验，快速连开多个 md 或先开脑图再开 md 时，
- *   过期的那次恢复会被丢弃，绝不会把 A 文件的位置套到 B 文件的视图上；
- * - 从链接跳转（存在 .is-flashing 元素）时不覆盖目标位置；悬停预览不记录也不恢复。
+ * 编辑进度保存/恢复：
+ * - 保存：位置真正恢复之后才允许写入。刚打开时编辑器还停在文首，这段时间禁止覆盖记录；
+ * - 落盘：变化后约 0.8s 写入，另有 5s 周期；退出和卸载时同步写盘，避免进程退出写不完；
+ * - 恢复：文件打开后多次重试，直到正文行数够到目标光标。工作区若把视图拉回文首，会再套一次；
+ * - 绝不把“文首”写回一条已经记住的非文首位置，所以重启失败也不会把记录清掉；
+ * - 会话内按窗格记一层。从链接跳转（.is-flashing）时不覆盖；悬停预览不记录也不恢复。
  */
 const CHECK_INTERVAL_MS = 100;
 const DB_FLUSH_INTERVAL_MS = 5000;
-const RESTORE_DELAY_MS = 100;
-const LAYOUT_READY_RESTORE_DELAY = 600;
+const DB_FLUSH_DEBOUNCE_MS = 800;
+/** 从打开文件起的重试时刻（毫秒）。冷启动时正文和滚动高度都来得晚，一次 100ms 不够。 */
+const RESTORE_ATTEMPTS_MS = [80, 200, 450, 800, 1300, 1900, 2700, 3800, 5200, 7000, 9000];
+function nodeRequire() {
+    const g = globalThis;
+    if (typeof g.require === "function")
+        return g.require.bind(g);
+    const w = window;
+    if (typeof w.require === "function")
+        return w.require.bind(w);
+    return null;
+}
 class FormatHotkeysPlugin extends ObsidianApi.Plugin {
     constructor() {
         super(...arguments);
@@ -9060,12 +9353,22 @@ class FormatHotkeysPlugin extends ObsidianApi.Plugin {
         this.db = {};
         this.lastSavedDbJson = "";
         this.dbPath = "";
+        this.dbDirtyTimer = 0;
+        this.layoutRestoreTimer = 0;
         /** 会话内按窗格(leaf)记忆：同一文件开在两个窗格时不互相覆盖 */
         this.paneState = new Map();
         /** 窗格级恢复序号：序号变了说明有更新的打开/恢复请求，旧的这次作废 */
         this.paneRestoreToken = new Map();
-        /** 正在恢复的文件：这段时间不要把“还在顶部”的光标写回数据库 */
-        this.pendingRestorePaths = new Set();
+        /** 这次恢复是否已经看到光标落到目标行 */
+        this.restoreJobs = new Map();
+        /** 恢复结束、允许把实时位置写回数据库的窗格 */
+        this.canSave = new Set();
+        /** 恢复没成功时停在文首的读数。用户还没挪动光标之前，不要用它覆盖记录 */
+        this.holdDb = new Map();
+        /** 本轮打开后，用户是否离开过文首。离开过才允许把位置改写成文首 */
+        this.movedSinceRestore = new Set();
+        /** 工作区晚一步把视图拉回文首时，每个窗格只再救一次 */
+        this.topRescueUsed = new Set();
         this.leafIds = new WeakMap();
         this.leafSeq = 0;
         this.annoPaletteTimer = 0;
@@ -9158,6 +9461,11 @@ class FormatHotkeysPlugin extends ObsidianApi.Plugin {
                 editorCallback: (editor) => wrapCallout(editor, "tip"),
             });
             this.addCommand({
+                id: "wrap-callout-term",
+                name: "添加概念",
+                editorCallback: (editor) => wrapCallout(editor, "term"),
+            });
+            this.addCommand({
                 id: "remove-callout",
                 name: "取消选区 Callout",
                 editorCallback: (editor) => removeCallout(editor),
@@ -9243,14 +9551,19 @@ class FormatHotkeysPlugin extends ObsidianApi.Plugin {
             this.registerEditorExtension(createJspHighlightExtension());
             this.registerEditorExtension(createAnnotationExtension());
             this.registerEditorExtension(createHtmlStyleExtension());
+            this.registerEditorExtension(createTermCalloutExtension());
             void this.registerPrismExtraLanguages();
             this.toolbarManager = new EditorToolbarManager(this);
             this.toolbarManager.attach();
             // ---- 编辑进度保存/恢复（按文件记忆光标/滚动/选区，切换与关闭重开后恢复） ----
             this.dbPath = `${this.manifest.dir}/cursor-positions.json`;
             yield this.loadDb();
-            this.registerEvent(this.app.workspace.on("file-open", (file) => this.restoreState(file)));
-            this.registerEvent(this.app.workspace.on("layout-change", () => this.prunePaneState()));
+            this.registerEvent(this.app.workspace.on("file-open", (file) => this.onFileOpen(file)));
+            this.registerEvent(this.app.workspace.on("layout-change", () => this.onLayoutChanged()));
+            this.registerEvent(this.app.workspace.on("active-leaf-change", (leaf) => {
+                if (leaf)
+                    this.restoreLeafIfUnsettled(leaf);
+            }));
             this.registerEvent(this.app.workspace.on("editor-menu", (menu, editor, view) => {
                 addAnnotationMenuItems(menu, this.app, editor);
                 if (!view.file)
@@ -9258,7 +9571,7 @@ class FormatHotkeysPlugin extends ObsidianApi.Plugin {
                 menu.addSeparator();
                 addBlockLinkMenuItems(menu, this.app, editor, view.file);
             }));
-            this.registerEvent(this.app.workspace.on("quit", () => this.writeDb()));
+            this.registerEvent(this.app.workspace.on("quit", () => this.persistDb(true)));
             // 文件重命名/删除时同步迁移或清理位置记录
             this.registerEvent(this.app.vault.on("rename", (file, oldPath) => {
                 if (file.path === oldPath)
@@ -9275,14 +9588,14 @@ class FormatHotkeysPlugin extends ObsidianApi.Plugin {
             this.registerEvent(this.app.vault.on("delete", (file) => {
                 delete this.db[file.path];
             }));
-            // 保存：持续轮询当前文件位置；落盘：周期写 + 退出/卸载写
+            // 保存：持续轮询当前文件位置；落盘：周期写 + 退出/卸载同步写
             this.registerInterval(window.setInterval(() => this.checkStateChanged(), CHECK_INTERVAL_MS));
-            this.registerInterval(window.setInterval(() => this.writeDb(), DB_FLUSH_INTERVAL_MS));
-            // 恢复：布局就绪后延迟强制恢复一次（覆盖 workspace 加载场景）
+            this.registerInterval(window.setInterval(() => this.persistDb(false), DB_FLUSH_INTERVAL_MS));
+            this.restoreOpenFiles();
             this.app.workspace.onLayoutReady(() => {
-                window.setTimeout(() => this.restoreState(this.app.workspace.getActiveFile()), LAYOUT_READY_RESTORE_DELAY);
+                window.setTimeout(() => this.restoreOpenFiles(), 50);
+                window.setTimeout(() => this.pruneMissingFiles(), 2000);
             });
-            this.restoreState(this.app.workspace.getActiveFile());
             installAnnotationHover(this);
             this.applyTyporaMode();
             this.applyTableStable();
@@ -9295,7 +9608,11 @@ class FormatHotkeysPlugin extends ObsidianApi.Plugin {
         this.flushAnnoPalette();
         destroyAnnotationTooltip();
         clearAnnoPalette();
-        this.writeDb();
+        window.clearTimeout(this.dbDirtyTimer);
+        window.clearTimeout(this.layoutRestoreTimer);
+        this.dbDirtyTimer = 0;
+        this.layoutRestoreTimer = 0;
+        this.persistDb(true);
         applyTableStableStyle(false);
         const bodyEl = document.body;
         bodyEl.removeClass("typora-mode-active");
@@ -9380,145 +9697,335 @@ class FormatHotkeysPlugin extends ObsidianApi.Plugin {
     prunePaneState() {
         const alive = new Set();
         this.app.workspace.iterateAllLeaves((leaf) => alive.add(this.leafKey(leaf)));
+        const drop = (key) => {
+            this.paneState.delete(key);
+            this.paneRestoreToken.delete(key);
+            this.restoreJobs.delete(key);
+            this.canSave.delete(key);
+            this.holdDb.delete(key);
+            this.movedSinceRestore.delete(key);
+            this.topRescueUsed.delete(key);
+        };
         for (const key of [...this.paneState.keys()]) {
             if (!alive.has(key))
-                this.paneState.delete(key);
+                drop(key);
+        }
+        for (const key of [...this.canSave]) {
+            if (!alive.has(key))
+                drop(key);
         }
         for (const key of [...this.paneRestoreToken.keys()]) {
             if (!alive.has(key))
-                this.paneRestoreToken.delete(key);
+                drop(key);
         }
-    }
-    stateForPane(key, path) {
-        var _a;
-        const pane = this.paneState.get(key);
-        if (pane && pane.path === path)
-            return pane.state;
-        return (_a = this.db[path]) !== null && _a !== void 0 ? _a : {};
     }
     hasRestorableState(state) {
         return Boolean(state.cursor) || state.scroll !== undefined;
     }
-    /** 轮询：当前文件位置发生变化时写入内存 db */
+    onLayoutChanged() {
+        this.prunePaneState();
+        window.clearTimeout(this.layoutRestoreTimer);
+        this.layoutRestoreTimer = window.setTimeout(() => {
+            this.layoutRestoreTimer = 0;
+            this.restoreOpenFiles();
+            this.rescueTopReset();
+        }, 300);
+    }
+    /** 还没恢复过的窗格补一次。已经在跟踪的窗格不动，避免来回切换时把光标拽走 */
+    restoreOpenFiles() {
+        if (!this.settings.restoreEditorPosition)
+            return;
+        this.app.workspace.iterateAllLeaves((leaf) => this.restoreLeafIfUnsettled(leaf));
+    }
+    restoreLeafIfUnsettled(leaf) {
+        if (!this.settings.restoreEditorPosition)
+            return;
+        if (!(leaf.view instanceof ObsidianApi.MarkdownView) || !leaf.view.file)
+            return;
+        if (this.isTransientView(leaf.view))
+            return;
+        const key = this.leafKey(leaf);
+        if (this.canSave.has(key) || this.paneRestoreToken.has(key))
+            return;
+        this.scheduleRestore(leaf, leaf.view.file.path);
+    }
+    /**
+     * 工作区有时会在插件恢复之后把视图拉回文首。
+     * 每个窗格只再救一次，而且用户已经自己滚动过就不再干预。
+     */
+    rescueTopReset() {
+        if (!this.settings.restoreEditorPosition)
+            return;
+        this.app.workspace.iterateAllLeaves((leaf) => {
+            if (!(leaf.view instanceof ObsidianApi.MarkdownView) || !leaf.view.file)
+                return;
+            if (this.isTransientView(leaf.view))
+                return;
+            const key = this.leafKey(leaf);
+            if (!this.canSave.has(key) || this.paneRestoreToken.has(key))
+                return;
+            if (this.topRescueUsed.has(key) || this.movedSinceRestore.has(key))
+                return;
+            const path = leaf.view.file.path;
+            const saved = this.db[path];
+            if (!saved || !this.hasRestorableState(saved) || looksLikeDocTop(saved))
+                return;
+            if (!looksLikeDocTop(readViewState(leaf.view)))
+                return;
+            this.topRescueUsed.add(key);
+            this.scheduleRestore(leaf, path);
+        });
+    }
+    onFileOpen(file) {
+        if (!this.settings.restoreEditorPosition || !file)
+            return;
+        const leaf = this.findLeafForPath(file.path);
+        if (!leaf) {
+            window.setTimeout(() => {
+                if (this.findLeafForPath(file.path))
+                    this.onFileOpen(file);
+            }, 100);
+            return;
+        }
+        if (leaf.view instanceof ObsidianApi.MarkdownView && this.isTransientView(leaf.view))
+            return;
+        const key = this.leafKey(leaf);
+        if (this.paneRestoreToken.has(key))
+            return;
+        if (this.canSave.has(key)) {
+            const pane = this.paneState.get(key);
+            if (pane && pane.path === file.path)
+                return;
+        }
+        this.scheduleRestore(leaf, file.path);
+    }
+    /** 轮询：恢复完成之后，位置变化才写入内存 db */
     checkStateChanged() {
         if (!this.settings.restoreEditorPosition)
             return;
         const view = this.app.workspace.getActiveViewOfType(ObsidianApi.MarkdownView);
         if (!view || !view.file)
             return;
-        // 悬停预览窗口（Page preview / Hover Editor）是瞬态视图，绝不记录位置
         if (this.isTransientView(view))
             return;
         const leaf = this.leafOfView(view);
         if (!leaf)
             return;
         const key = this.leafKey(leaf);
-        // 该窗格正在恢复位置：跳过，否则会把“恢复前的顶部位置”写回数据库
-        if (this.paneRestoreToken.has(key))
+        if (this.paneRestoreToken.has(key) || !this.canSave.has(key))
             return;
         const path = view.file.path;
-        if (this.pendingRestorePaths.has(path))
-            return;
         const st = readViewState(view);
+        const held = this.holdDb.get(key);
+        if (held && statesEqual(held, st))
+            return;
+        const prevDb = this.db[path];
+        if (looksLikeDocTop(st) &&
+            prevDb &&
+            this.hasRestorableState(prevDb) &&
+            !looksLikeDocTop(prevDb) &&
+            !this.movedSinceRestore.has(key)) {
+            return;
+        }
+        if (!looksLikeDocTop(st))
+            this.movedSinceRestore.add(key);
+        this.holdDb.delete(key);
         const prev = this.paneState.get(key);
         this.paneState.set(key, { path, state: st });
-        // 同一窗格同一文件、位置没变 → 不需要写库
         if (prev && prev.path === path && statesEqual(prev.state, st))
             return;
         this.db[path] = Object.assign(Object.assign({}, st), { lastModified: Date.now() });
-    }
-    /**
-     * 文件打开时恢复该窗格的进度。
-     * 延迟套用前会再核对窗格和文件路径。
-     * 快速连开两个 md，或先开脑图再开 md 时，过期的那次恢复会被丢掉。
-     */
-    restoreState(file) {
-        if (!this.settings.restoreEditorPosition)
-            return;
-        const path = file === null || file === void 0 ? void 0 : file.path;
-        if (!path)
-            return;
-        this.pendingRestorePaths.add(path);
-        const leaf = this.findLeafForPath(path);
-        if (!leaf) {
-            // 窗格状态可能还没切过来，稍后再认一次
-            window.setTimeout(() => {
-                const later = this.findLeafForPath(path);
-                if (!later || (later.view instanceof ObsidianApi.MarkdownView && this.isTransientView(later.view))) {
-                    this.pendingRestorePaths.delete(path);
-                    return;
-                }
-                this.scheduleRestore(later, path);
-            }, RESTORE_DELAY_MS);
-            return;
-        }
-        if (leaf.view instanceof ObsidianApi.MarkdownView && this.isTransientView(leaf.view)) {
-            this.pendingRestorePaths.delete(path);
-            return;
-        }
-        this.scheduleRestore(leaf, path);
+        this.scheduleDbFlush();
     }
     scheduleRestore(leaf, path) {
         var _a;
         const key = this.leafKey(leaf);
         const token = ((_a = this.paneRestoreToken.get(key)) !== null && _a !== void 0 ? _a : 0) + 1;
         this.paneRestoreToken.set(key, token);
-        window.setTimeout(() => this.applyScheduledRestore(leaf, key, path, token), RESTORE_DELAY_MS);
+        this.canSave.delete(key);
+        this.holdDb.delete(key);
+        this.movedSinceRestore.delete(key);
+        this.restoreJobs.set(key, { sawMatch: false });
+        this.queueRestore(leaf, key, path, token, 0);
     }
-    applyScheduledRestore(leaf, key, path, token) {
+    queueRestore(leaf, key, path, token, attempt) {
+        const prev = attempt === 0 ? 0 : RESTORE_ATTEMPTS_MS[attempt - 1];
+        const delay = RESTORE_ATTEMPTS_MS[attempt] - prev;
+        window.setTimeout(() => this.tryRestore(leaf, key, path, token, attempt), delay);
+    }
+    tryRestore(leaf, key, path, token, attempt) {
+        var _a, _b, _c, _d;
+        if (this.paneRestoreToken.get(key) !== token)
+            return;
+        const last = attempt >= RESTORE_ATTEMPTS_MS.length - 1;
+        const view = leaf.view;
+        if (!(view instanceof ObsidianApi.MarkdownView)) {
+            if (!last) {
+                this.queueRestore(leaf, key, path, token, attempt + 1);
+                return;
+            }
+            this.finishRestore(leaf, key, path, token, false);
+            return;
+        }
+        if (this.isTransientView(view)) {
+            this.paneRestoreToken.delete(key);
+            this.restoreJobs.delete(key);
+            return;
+        }
+        const openPath = (_b = (_a = view.file) === null || _a === void 0 ? void 0 : _a.path) !== null && _b !== void 0 ? _b : "";
+        if (openPath !== path) {
+            if (!last && openPath === "") {
+                this.queueRestore(leaf, key, path, token, attempt + 1);
+                return;
+            }
+            this.paneRestoreToken.delete(key);
+            this.restoreJobs.delete(key);
+            return;
+        }
+        // 从链接跳进来时 Obsidian 已经滚到目标，不要再覆盖
+        if (view.containerEl.querySelector(".is-flashing")) {
+            this.finishRestore(leaf, key, path, token, true);
+            return;
+        }
+        const target = (_c = this.db[path]) !== null && _c !== void 0 ? _c : {};
+        if (!this.hasRestorableState(target)) {
+            this.finishRestore(leaf, key, path, token, true);
+            return;
+        }
+        const job = (_d = this.restoreJobs.get(key)) !== null && _d !== void 0 ? _d : { sawMatch: false };
+        this.restoreJobs.set(key, job);
+        const ready = editorReadyForRestore(view, target);
+        const actual = readViewState(view);
+        if (job.sawMatch) {
+            if (restoreSettled(view, target)) {
+                if (attempt >= 8 || last) {
+                    this.finishRestore(leaf, key, path, token, true);
+                    return;
+                }
+            }
+            else if (looksLikeDocTop(actual)) {
+                if (ready || last)
+                    applyViewState(view, target);
+                job.sawMatch = restoreSettled(view, target);
+                if (last) {
+                    this.finishRestore(leaf, key, path, token, job.sawMatch);
+                    return;
+                }
+            }
+            else {
+                this.finishRestore(leaf, key, path, token, true);
+                return;
+            }
+        }
+        else if (ready || last) {
+            applyViewState(view, target);
+            job.sawMatch = restoreSettled(view, target);
+            if (last) {
+                this.finishRestore(leaf, key, path, token, job.sawMatch);
+                return;
+            }
+        }
+        if (!last)
+            this.queueRestore(leaf, key, path, token, attempt + 1);
+    }
+    finishRestore(leaf, key, path, token, ok) {
         var _a, _b;
         if (this.paneRestoreToken.get(key) !== token)
             return;
         this.paneRestoreToken.delete(key);
-        this.pendingRestorePaths.delete(path);
+        this.restoreJobs.delete(key);
         const view = leaf.view;
-        // 脑图 / Canvas / PDF 等没有文本光标，清掉该窗格记录
-        if (!(view instanceof ObsidianApi.MarkdownView)) {
-            this.paneState.delete(key);
+        const same = view instanceof ObsidianApi.MarkdownView && ((_b = (_a = view.file) === null || _a === void 0 ? void 0 : _a.path) !== null && _b !== void 0 ? _b : "") === path && !this.isTransientView(view);
+        if (!same)
+            return;
+        const actual = readViewState(view);
+        this.paneState.set(key, { path, state: actual });
+        this.canSave.add(key);
+        if (ok) {
+            this.holdDb.delete(key);
             return;
         }
-        if (((_b = (_a = view.file) === null || _a === void 0 ? void 0 : _a.path) !== null && _b !== void 0 ? _b : "") !== path || this.isTransientView(view))
-            return;
-        // 从链接/搜索跳转时 Obsidian 会高亮目标，此时不覆盖
-        if (view.containerEl.querySelector(".is-flashing"))
-            return;
-        const target = this.stateForPane(key, path);
-        if (!this.hasRestorableState(target)) {
-            this.paneState.set(key, { path, state: {} });
-            return;
+        const saved = this.db[path];
+        if (saved && this.hasRestorableState(saved) && !statesEqual(saved, actual)) {
+            this.holdDb.set(key, actual);
         }
-        applyViewState(view, target);
-        this.paneState.set(key, { path, state: target });
     }
-    /** 从独立 json 文件读取历史进度 */
+    /** 从独立 json 文件读取历史进度。启动时不删记录，避免库索引未就绪时把全部位置清掉 */
     loadDb() {
         return __awaiter(this, void 0, void 0, function* () {
             try {
                 const adapter = this.app.vault.adapter;
                 if (yield adapter.exists(this.dbPath)) {
                     const data = yield adapter.read(this.dbPath);
-                    this.db = JSON.parse(data);
+                    const parsed = JSON.parse(data);
+                    this.db = parsed && typeof parsed === "object" ? parsed : {};
                 }
             }
             catch (e) {
                 console.error("Format Hotkeys: 读取光标位置数据库失败", e);
                 this.db = {};
             }
-            // 清理已不存在文件的孤儿记录，避免数据库无限膨胀
-            for (const key of Object.keys(this.db)) {
-                if (!this.app.vault.getAbstractFileByPath(key)) {
-                    delete this.db[key];
-                }
-            }
             this.lastSavedDbJson = JSON.stringify(this.db);
         });
     }
-    /** 把内存 db 写入独立 json 文件（仅内容变化时写） */
-    writeDb() {
+    /** 布局就绪后再删已经不存在的文件。一条都对不上时认为索引还没好，整表保留 */
+    pruneMissingFiles() {
+        if (this.app.vault.getMarkdownFiles().length === 0)
+            return;
+        const keys = Object.keys(this.db);
+        if (keys.length === 0)
+            return;
+        const missing = keys.filter((key) => !this.app.vault.getAbstractFileByPath(key));
+        if (missing.length === 0 || missing.length === keys.length)
+            return;
+        for (const key of missing)
+            delete this.db[key];
+    }
+    scheduleDbFlush() {
+        window.clearTimeout(this.dbDirtyTimer);
+        this.dbDirtyTimer = window.setTimeout(() => {
+            this.dbDirtyTimer = 0;
+            this.persistDb(false);
+        }, DB_FLUSH_DEBOUNCE_MS);
+    }
+    /** 把内存 db 写入 json。退出时走同步写，避免进程结束时异步写被丢掉 */
+    persistDb(sync) {
+        const json = JSON.stringify(this.db);
+        if (json === this.lastSavedDbJson)
+            return;
+        if (sync && this.persistDbSync(json))
+            return;
+        void this.persistDbAsync(json);
+    }
+    persistDbSync(json) {
+        try {
+            const adapter = this.app.vault.adapter;
+            if (!(adapter instanceof ObsidianApi.FileSystemAdapter))
+                return false;
+            const req = nodeRequire();
+            if (!req)
+                return false;
+            const fs = req("fs");
+            const pathMod = req("path");
+            const full = adapter.getFullPath(this.dbPath);
+            const dir = pathMod.dirname(full);
+            if (!fs.existsSync(dir))
+                fs.mkdirSync(dir, { recursive: true });
+            const tmp = `${full}.tmp`;
+            fs.writeFileSync(tmp, json, "utf8");
+            fs.renameSync(tmp, full);
+            this.lastSavedDbJson = json;
+            return true;
+        }
+        catch (e) {
+            console.error("Format Hotkeys: 同步写入光标位置失败", e);
+            return false;
+        }
+    }
+    persistDbAsync(json) {
         return __awaiter(this, void 0, void 0, function* () {
             try {
-                const json = JSON.stringify(this.db);
-                if (json === this.lastSavedDbJson)
+                if (json !== JSON.stringify(this.db) || json === this.lastSavedDbJson)
                     return;
                 const adapter = this.app.vault.adapter;
                 const parent = this.dbPath.substring(0, this.dbPath.lastIndexOf("/"));
@@ -9526,7 +10033,8 @@ class FormatHotkeysPlugin extends ObsidianApi.Plugin {
                     yield adapter.mkdir(parent);
                 }
                 yield adapter.write(this.dbPath, json);
-                this.lastSavedDbJson = json;
+                if (json === JSON.stringify(this.db))
+                    this.lastSavedDbJson = json;
             }
             catch (e) {
                 console.error("Format Hotkeys: 写入光标位置数据库失败", e);
