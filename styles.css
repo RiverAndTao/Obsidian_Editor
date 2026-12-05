@@ -1973,40 +1973,58 @@ button.fh-anno-swatch.is-active {
 
 body {
     --fh-term-title: #c17a32;
-    --fh-term-bg: #e4e4e4;
-    --fh-term-line: #bdbdbd;
-    --fh-term-rule: 2px;
+    /* 参考图取样是 R237 G237 B237，三通道相等，不带黄 */
+    --fh-term-bg: #ededed;
+    --fh-term-line: #c5c5c5;
+    /* 跟字号走。库里正文字号是 30px，固定 2px 会细成一条发丝 */
+    --fh-term-rule: 0.2em;
     --fh-term-body: var(--text-normal);
 }
 
 body.theme-dark {
     --fh-term-title: #e0a15a;
     --fh-term-bg: #3a3a3a;
-    --fh-term-line: #6a6a6a;
-    --fh-term-rule: 2px;
+    --fh-term-line: #6e6e6e;
+    --fh-term-rule: 0.2em;
 }
 
 .callout[data-callout="term"],
 .callout[data-callout="concept"],
 .callout[data-callout="def"] {
-    --callout-color: 193, 122, 50;
+    /* 必须是中性灰。留着标题的橙色时，Obsidian / 主题会用这层颜色罩底，灰就发黄 */
+    --callout-color: 237, 237, 237;
     --callout-icon: none;
+    --callout-blend-mode: normal;
+    background: var(--fh-term-bg) !important;
     background-color: var(--fh-term-bg) !important;
+    background-image: none !important;
     border: none !important;
     border-left: none !important;
     border-radius: 0 !important;
     box-shadow: none !important;
+    filter: none !important;
+    mix-blend-mode: normal !important;
+    isolation: isolate;
     margin: 1.15em 0;
     padding: 0 !important;
-    mix-blend-mode: normal;
+}
+
+body.theme-dark :is(
+    .callout[data-callout="term"],
+    .callout[data-callout="concept"],
+    .callout[data-callout="def"]
+) {
+    --callout-color: 58, 58, 58;
 }
 
 .callout[data-callout="term"] > .callout-title,
 .callout[data-callout="concept"] > .callout-title,
 .callout[data-callout="def"] > .callout-title {
     background: var(--fh-term-bg) !important;
+    background-image: none !important;
     border: none !important;
-    border-bottom: var(--fh-term-rule) solid var(--fh-term-line) !important;
+    border-bottom: none !important;
+    position: relative;
     border-radius: 0 !important;
     color: var(--fh-term-title) !important;
     font-style: normal !important;
@@ -2028,6 +2046,23 @@ body.theme-dark {
     display: none !important;
 }
 
+.callout[data-callout="term"] > .callout-title::after,
+.callout[data-callout="concept"] > .callout-title::after,
+.callout[data-callout="def"] > .callout-title::after {
+    content: "";
+    display: block !important;
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    height: var(--fh-term-rule);
+    background: var(--fh-term-line) !important;
+    background-image: none !important;
+    border: none !important;
+    box-shadow: none !important;
+    pointer-events: none;
+}
+
 .callout[data-callout="term"] .callout-title-inner,
 .callout[data-callout="concept"] .callout-title-inner,
 .callout[data-callout="def"] .callout-title-inner {
@@ -2040,6 +2075,7 @@ body.theme-dark {
 .callout[data-callout="concept"] > .callout-content,
 .callout[data-callout="def"] > .callout-content {
     background: var(--fh-term-bg) !important;
+    background-image: none !important;
     color: var(--fh-term-body);
     font-style: normal;
     padding: 0.5em 0.75em 0.7em;
@@ -2061,7 +2097,9 @@ body.theme-dark {
 .markdown-source-view.mod-cm6 .cm-line.fh-term-body,
 body.typora-mode-active .markdown-source-view.mod-cm6 .cm-line.HyperMD-quote.fh-term-title,
 body.typora-mode-active .markdown-source-view.mod-cm6 .cm-line.HyperMD-quote.fh-term-body {
+    background: var(--fh-term-bg) !important;
     background-color: var(--fh-term-bg) !important;
+    background-image: none !important;
     border: none !important;
     border-left: none !important;
     border-radius: 0 !important;
@@ -2079,7 +2117,8 @@ body.typora-mode-active .markdown-source-view.mod-cm6 .cm-line.HyperMD-quote.fh-
 body.typora-mode-active .markdown-source-view.mod-cm6 .cm-line.HyperMD-quote.fh-term-title {
     color: var(--fh-term-title) !important;
     font-weight: 500;
-    box-shadow: inset 0 calc(-1 * var(--fh-term-rule)) 0 var(--fh-term-line) !important;
+    border-bottom: var(--fh-term-rule) solid var(--fh-term-line) !important;
+    box-shadow: none !important;
     margin-top: 1.05em;
     padding-top: 0.5em !important;
     padding-bottom: 0.38em !important;
@@ -2116,5 +2155,7 @@ body.typora-mode-active.typora-hide-syntax .markdown-source-view.mod-cm6 .cm-lin
 
 body.typora-mode-active .markdown-source-view.mod-cm6 .cm-active.fh-term-title,
 body.typora-mode-active .markdown-source-view.mod-cm6 .cm-active.fh-term-body {
+    background: var(--fh-term-bg) !important;
     background-color: var(--fh-term-bg) !important;
+    background-image: none !important;
 }
