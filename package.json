@@ -1,7 +1,7 @@
 {
-    "name": "obsidian-format-hotkeys",
-    "version": "0.1.0",
-    "description": "快捷键设置标题、加粗、下划线、高亮和红色文字",
+    "name": "Obsidian_Editor",
+    "version": "0.3.0",
+    "description": "排版快捷键、Typora 风格显示、滚轮缩放图片，以及 Markdown 思维导图",
     "main": "main.js",
     "author": "RiverAndTao",
     "scripts": {

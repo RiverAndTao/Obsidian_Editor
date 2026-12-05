@@ -139,7 +139,7 @@ export function installExtendSelection(plugin: Plugin): void {
                     extendEditorSelection(editor);
                 }
             } catch (error) {
-                console.error("Format Hotkeys: 扩大选区失败", error);
+                console.error("Obsidian_Editor: 扩大选区失败", error);
                 return;
             }
             return false;

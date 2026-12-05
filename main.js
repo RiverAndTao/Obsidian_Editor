@@ -2022,7 +2022,7 @@ function installExtendSelection(plugin) {
                 }
             }
             catch (error) {
-                console.error("Format Hotkeys: 扩大选区失败", error);
+                console.error("Obsidian_Editor: 扩大选区失败", error);
                 return;
             }
             return false;
@@ -3359,7 +3359,11 @@ class FormatHotkeysSettingTab extends ObsidianApi.PluginSettingTab {
     display() {
         const { containerEl } = this;
         containerEl.empty();
-        containerEl.createEl("h2", { text: "Format Hotkeys 设置" });
+        containerEl.createEl("h2", { text: "Obsidian_Editor 设置" });
+        containerEl.createEl("p", {
+            cls: "setting-item-description",
+            text: "滚轮缩放图片和思维导图已经做进本插件。Mousewheel Image zoom 与 gogoga Mind Map 还开着时，继续用原来的插件；关掉之后由这里接手，原来的设置会带过来。",
+        });
         containerEl.createEl("h3", { text: "Typora 模式" });
         new TyporaSettingsPanel(this.plugin, containerEl, () => this.display()).render();
         new ObsidianApi.Setting(containerEl)
@@ -7559,7 +7563,7 @@ function applyViewState(view, state) {
         }
     }
     catch (e) {
-        console.warn("Format Hotkeys: 恢复编辑位置失败", e);
+        console.warn("Obsidian_Editor: 恢复编辑位置失败", e);
     }
 }
 /** 两个状态是否相同（用于轮询判断是否需要更新） */
@@ -10570,6 +10574,303 @@ class BlockAliasModal extends ObsidianApi.Modal {
     }
 }
 
+const SPECS = [
+    {
+        id: "mousewheel-image-zoom",
+        label: "滚轮缩放图片",
+        desktopOnly: true,
+        dataFiles: ["data.json"],
+    },
+    {
+        id: "gogoga-mindmap",
+        label: "思维导图",
+        desktopOnly: false,
+        dataFiles: ["data.json", "state.json"],
+    },
+];
+const HOOK_KEY = "__obsidianEditorEmbed";
+function installEmbeddedPlugins(plugin) {
+    return __awaiter(this, void 0, void 0, function* () {
+        try {
+            yield new EmbeddedPluginHost(plugin).start();
+        }
+        catch (error) {
+            console.error("Obsidian_Editor: 内置插件启动失败", error);
+            new ObsidianApi.Notice("Obsidian_Editor：图片缩放或思维导图没有启动");
+        }
+    });
+}
+class EmbeddedPluginHost {
+    constructor(plugin) {
+        this.plugin = plugin;
+        this.hosted = new Map();
+        this.specById = new Map(SPECS.map((spec) => [spec.id, spec]));
+    }
+    start() {
+        return __awaiter(this, void 0, void 0, function* () {
+            this.installSwitchHook();
+            this.plugin.register(() => {
+                for (const id of [...this.hosted.keys()]) {
+                    const instance = this.hosted.get(id);
+                    this.hosted.delete(id);
+                    try {
+                        instance === null || instance === void 0 ? void 0 : instance.unload();
+                    }
+                    catch (error) {
+                        console.error(`Obsidian_Editor: 卸载 ${id} 失败`, error);
+                    }
+                }
+            });
+            for (const spec of SPECS) {
+                if (this.originalActive(spec.id))
+                    continue;
+                yield this.host(spec);
+            }
+        });
+    }
+    /** 原插件还占着这个 id 时，不要再注册一遍视图和滚轮事件。 */
+    originalActive(id) {
+        var _a;
+        const manager = this.manager();
+        if (!manager)
+            return false;
+        if (manager.plugins && Object.prototype.hasOwnProperty.call(manager.plugins, id))
+            return true;
+        return ((_a = manager.enabledPlugins) === null || _a === void 0 ? void 0 : _a.has(id)) === true;
+    }
+    manager() {
+        const manager = this.plugin.app.plugins;
+        if (!manager || typeof manager.enablePlugin !== "function" || typeof manager.disablePlugin !== "function") {
+            return null;
+        }
+        return manager;
+    }
+    /**
+     * 用户关掉原插件后立刻接手；重新打开原插件之前先卸下内置副本，避免视图类型注册两次。
+     */
+    installSwitchHook() {
+        const manager = this.manager();
+        if (!manager)
+            return;
+        const existing = manager[HOOK_KEY];
+        if (existing) {
+            manager.enablePlugin = existing.enablePlugin;
+            manager.disablePlugin = existing.disablePlugin;
+        }
+        const enablePlugin = manager.enablePlugin.bind(manager);
+        const disablePlugin = manager.disablePlugin.bind(manager);
+        const box = { enablePlugin, disablePlugin };
+        const host = this;
+        manager.enablePlugin = (id, userEnable) => __awaiter(this, void 0, void 0, function* () {
+            const embedded = host.specById.has(id);
+            if (embedded)
+                yield host.stop(id, true);
+            try {
+                const ok = yield enablePlugin(id, userEnable);
+                if (embedded && !ok && !host.originalActive(id))
+                    yield host.host(host.specById.get(id));
+                return ok;
+            }
+            catch (error) {
+                if (embedded && !host.originalActive(id))
+                    yield host.host(host.specById.get(id));
+                throw error;
+            }
+        });
+        manager.disablePlugin = (id, userDisabled) => __awaiter(this, void 0, void 0, function* () {
+            const result = yield disablePlugin(id, userDisabled);
+            const spec = host.specById.get(id);
+            if (spec && !host.originalActive(id))
+                yield host.host(spec);
+            return result;
+        });
+        manager[HOOK_KEY] = box;
+        this.plugin.register(() => {
+            const current = manager[HOOK_KEY];
+            if (current !== box)
+                return;
+            manager.enablePlugin = enablePlugin;
+            manager.disablePlugin = disablePlugin;
+            delete manager[HOOK_KEY];
+        });
+    }
+    host(spec) {
+        return __awaiter(this, void 0, void 0, function* () {
+            if (this.hosted.has(spec.id) || this.originalActive(spec.id))
+                return;
+            if (spec.desktopOnly && !ObsidianApi.Platform.isDesktopApp)
+                return;
+            try {
+                yield this.mount(spec);
+            }
+            catch (error) {
+                console.error(`Obsidian_Editor: 启动 ${spec.id} 失败`, error);
+                new ObsidianApi.Notice(`Obsidian_Editor：${spec.label}没有启动`);
+            }
+        });
+    }
+    mount(spec) {
+        return __awaiter(this, void 0, void 0, function* () {
+            const adapter = this.plugin.app.vault.adapter;
+            const pluginDir = this.plugin.manifest.dir;
+            const req = hostRequire();
+            if (!req || !pluginDir) {
+                new ObsidianApi.Notice(`Obsidian_Editor：当前环境无法加载${spec.label}`);
+                return;
+            }
+            const relDir = ObsidianApi.normalizePath(`${pluginDir}/embedded/${spec.id}`);
+            const mainPath = ObsidianApi.normalizePath(`${relDir}/main.js`);
+            yield this.syncData(spec, "to-embedded");
+            if (!(yield adapter.exists(mainPath))) {
+                new ObsidianApi.Notice(`Obsidian_Editor：缺少${spec.label}的程序文件`);
+                return;
+            }
+            const ctor = resolveCtor(evalPlugin(yield adapter.read(mainPath), spec.id, req));
+            const manifest = yield readManifest(adapter, relDir);
+            const instance = new ctor(this.plugin.app, manifest);
+            try {
+                yield Promise.resolve(instance.load());
+                if (typeof instance.loadCSS === "function")
+                    yield instance.loadCSS();
+            }
+            catch (error) {
+                try {
+                    instance.unload();
+                }
+                catch (_a) {
+                    // 启动失败时能卸多少卸多少
+                }
+                throw error;
+            }
+            if (this.originalActive(spec.id)) {
+                instance.unload();
+                return;
+            }
+            this.hosted.set(spec.id, instance);
+        });
+    }
+    stop(id, pushBack) {
+        var _a;
+        return __awaiter(this, void 0, void 0, function* () {
+            const instance = this.hosted.get(id);
+            if (!instance)
+                return;
+            this.hosted.delete(id);
+            const spec = this.specById.get(id);
+            if (pushBack) {
+                try {
+                    if (typeof ((_a = instance.fileState) === null || _a === void 0 ? void 0 : _a.flush) === "function")
+                        yield instance.fileState.flush();
+                    if (typeof instance.saveSettings === "function")
+                        yield instance.saveSettings();
+                }
+                catch (error) {
+                    console.error(`Obsidian_Editor: 保存 ${id} 设置失败`, error);
+                }
+            }
+            try {
+                instance.unload();
+            }
+            catch (error) {
+                console.error(`Obsidian_Editor: 卸载 ${id} 失败`, error);
+            }
+            if (pushBack && spec)
+                yield this.syncData(spec, "to-legacy");
+        });
+    }
+    /** 哪边的数据文件更新，就把哪边复制过去，关掉原插件或重新打开时设置不丢。 */
+    syncData(spec, direction) {
+        return __awaiter(this, void 0, void 0, function* () {
+            const adapter = this.plugin.app.vault.adapter;
+            const embeddedDir = ObsidianApi.normalizePath(`${this.plugin.manifest.dir}/embedded/${spec.id}`);
+            const legacyDir = ObsidianApi.normalizePath(`${this.plugin.app.vault.configDir}/plugins/${spec.id}`);
+            if (direction === "to-legacy" && !(yield adapter.exists(legacyDir)))
+                return;
+            if (direction === "to-embedded")
+                yield ensureDir(adapter, embeddedDir);
+            for (const file of spec.dataFiles) {
+                const embedded = ObsidianApi.normalizePath(`${embeddedDir}/${file}`);
+                const legacy = ObsidianApi.normalizePath(`${legacyDir}/${file}`);
+                const from = direction === "to-embedded" ? legacy : embedded;
+                const to = direction === "to-embedded" ? embedded : legacy;
+                if (!(yield adapter.exists(from)))
+                    continue;
+                let copy = !(yield adapter.exists(to));
+                if (!copy) {
+                    const fromStat = yield adapter.stat(from);
+                    const toStat = yield adapter.stat(to);
+                    copy = !!fromStat && !!toStat && fromStat.mtime > toStat.mtime;
+                }
+                if (!copy)
+                    continue;
+                yield adapter.write(to, yield adapter.read(from));
+            }
+        });
+    }
+}
+/** Obsidian 加载插件时注入的 require，能解析 obsidian 和 @codemirror。直接 eval 才能看见这个局部变量。 */
+function hostRequire() {
+    try {
+        const req = eval("require");
+        return typeof req === "function" ? req : null;
+    }
+    catch (_a) {
+        return null;
+    }
+}
+const SOURCEMAP_RE = /^\/\/[@#] sourceMappingURL=data:application\/json(?:;charset[:=][^;]+)?;base64,.*$/gm;
+function evalPlugin(source, id, req) {
+    const body = source.endsWith("/* nosourcemap */") ? source : source.replace(SOURCEMAP_RE, "");
+    const wrapped = "(function anonymous(require,module,exports){\n" +
+        body +
+        "\n})\n//# sourceURL=plugin:" +
+        encodeURIComponent(id);
+    const runner = window.eval(wrapped);
+    const moduleRec = { exports: {} };
+    runner(req, moduleRec, moduleRec.exports);
+    return moduleRec.exports;
+}
+function resolveCtor(mod) {
+    if (typeof mod === "function")
+        return mod;
+    if (mod && typeof mod === "object" && "default" in mod) {
+        const inner = mod.default;
+        if (typeof inner === "function")
+            return inner;
+    }
+    throw new Error("内置插件没有可构造的默认导出");
+}
+function readManifest(adapter, relDir) {
+    return __awaiter(this, void 0, void 0, function* () {
+        const raw = JSON.parse(yield adapter.read(ObsidianApi.normalizePath(`${relDir}/manifest.json`)));
+        if (!raw.id || !raw.name || !raw.version || !raw.minAppVersion || !raw.description || !raw.author) {
+            throw new Error(`内置插件清单不完整: ${relDir}`);
+        }
+        return {
+            id: raw.id,
+            name: raw.name,
+            version: raw.version,
+            minAppVersion: raw.minAppVersion,
+            description: raw.description,
+            author: raw.author,
+            authorUrl: raw.authorUrl,
+            isDesktopOnly: raw.isDesktopOnly,
+            dir: relDir,
+        };
+    });
+}
+function ensureDir(adapter, dir) {
+    return __awaiter(this, void 0, void 0, function* () {
+        if (yield adapter.exists(dir))
+            return;
+        const slash = dir.lastIndexOf("/");
+        if (slash > 0)
+            yield ensureDir(adapter, dir.slice(0, slash));
+        if (!(yield adapter.exists(dir)))
+            yield adapter.mkdir(dir);
+    });
+}
+
 const RED_OPEN = '<font color="#ff0000">';
 const RED_CLOSE = "</font>";
 /**
@@ -10626,6 +10927,7 @@ class FormatHotkeysPlugin extends ObsidianApi.Plugin {
             yield this.loadSettings();
             bindAnnoPalette(() => this.settings.annoPalette, (next) => this.setAnnoPalette(next));
             applyAnnoPalette(this.settings.annoPalette);
+            yield installEmbeddedPlugins(this);
             for (let level = 1; level <= 5; level++) {
                 this.addCommand({
                     id: `set-heading-${level}`,
@@ -11211,7 +11513,7 @@ class FormatHotkeysPlugin extends ObsidianApi.Plugin {
                 }
             }
             catch (e) {
-                console.error("Format Hotkeys: 读取光标位置数据库失败", e);
+                console.error("Obsidian_Editor: 读取光标位置数据库失败", e);
                 this.db = {};
             }
             this.lastSavedDbJson = JSON.stringify(this.db);
@@ -11267,7 +11569,7 @@ class FormatHotkeysPlugin extends ObsidianApi.Plugin {
             return true;
         }
         catch (e) {
-            console.error("Format Hotkeys: 同步写入光标位置失败", e);
+            console.error("Obsidian_Editor: 同步写入光标位置失败", e);
             return false;
         }
     }
@@ -11286,7 +11588,7 @@ class FormatHotkeysPlugin extends ObsidianApi.Plugin {
                     this.lastSavedDbJson = json;
             }
             catch (e) {
-                console.error("Format Hotkeys: 写入光标位置数据库失败", e);
+                console.error("Obsidian_Editor: 写入光标位置数据库失败", e);
             }
         });
     }

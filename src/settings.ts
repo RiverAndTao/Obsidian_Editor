@@ -126,7 +126,11 @@ export class FormatHotkeysSettingTab extends PluginSettingTab {
         const { containerEl } = this;
         containerEl.empty();
 
-        containerEl.createEl("h2", { text: "Format Hotkeys 设置" });
+        containerEl.createEl("h2", { text: "Obsidian_Editor 设置" });
+        containerEl.createEl("p", {
+            cls: "setting-item-description",
+            text: "滚轮缩放图片和思维导图已经做进本插件。Mousewheel Image zoom 与 gogoga Mind Map 还开着时，继续用原来的插件；关掉之后由这里接手，原来的设置会带过来。",
+        });
         containerEl.createEl("h3", { text: "Typora 模式" });
         new TyporaSettingsPanel(this.plugin, containerEl, () => this.display()).render();
 

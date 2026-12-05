@@ -202,7 +202,7 @@ export function applyViewState(view: MarkdownView, state: EditorStateSnapshot): 
             }
         }
     } catch (e) {
-        console.warn("Format Hotkeys: 恢复编辑位置失败", e);
+        console.warn("Obsidian_Editor: 恢复编辑位置失败", e);
     }
 }
 

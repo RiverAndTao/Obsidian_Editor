@@ -71,6 +71,7 @@ import {
     scheduleOutlineMarkdownRefresh,
 } from "./outline-markdown";
 import { addBlockLinkMenuItems, copyBlockReference } from "./block-link";
+import { installEmbeddedPlugins } from "./embedded-plugins";
 
 const RED_OPEN = '<font color="#ff0000">';
 const RED_CLOSE = "</font>";
@@ -132,6 +133,7 @@ export default class FormatHotkeysPlugin extends Plugin {
             (next) => this.setAnnoPalette(next)
         );
         applyAnnoPalette(this.settings.annoPalette);
+        await installEmbeddedPlugins(this);
 
         for (let level = 1; level <= 5; level++) {
             this.addCommand({
@@ -750,7 +752,7 @@ export default class FormatHotkeysPlugin extends Plugin {
                 this.db = parsed && typeof parsed === "object" ? parsed : {};
             }
         } catch (e) {
-            console.error("Format Hotkeys: 读取光标位置数据库失败", e);
+            console.error("Obsidian_Editor: 读取光标位置数据库失败", e);
             this.db = {};
         }
         this.lastSavedDbJson = JSON.stringify(this.db);
@@ -804,7 +806,7 @@ export default class FormatHotkeysPlugin extends Plugin {
             this.lastSavedDbJson = json;
             return true;
         } catch (e) {
-            console.error("Format Hotkeys: 同步写入光标位置失败", e);
+            console.error("Obsidian_Editor: 同步写入光标位置失败", e);
             return false;
         }
     }
@@ -820,7 +822,7 @@ export default class FormatHotkeysPlugin extends Plugin {
             await adapter.write(this.dbPath, json);
             if (json === JSON.stringify(this.db)) this.lastSavedDbJson = json;
         } catch (e) {
-            console.error("Format Hotkeys: 写入光标位置数据库失败", e);
+            console.error("Obsidian_Editor: 写入光标位置数据库失败", e);
         }
     }
 

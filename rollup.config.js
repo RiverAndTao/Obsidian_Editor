@@ -3,7 +3,7 @@ import typescript from "@rollup/plugin-typescript";
 import { nodeResolve } from "@rollup/plugin-node-resolve";
 import commonjs from "@rollup/plugin-commonjs";
 
-const TEST_VAULT = "test/.obsidian/plugins/obsidian-format-hotkeys";
+const TEST_VAULT = "test/.obsidian/plugins/Obsidian_Editor";
 
 // eslint-disable-next-line no-undef
 const isProd = process.env.BUILD === "production";

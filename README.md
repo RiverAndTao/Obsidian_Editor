@@ -1,8 +1,8 @@
-# Obsidian Format Hotkeys
+# Obsidian_Editor
 
-Obsidian 插件：用快捷键和底部工具栏快速排版 Markdown，并提供接近 Typora 的源码所见即所得显示模式。
+Obsidian 插件：用快捷键和底部工具栏快速排版 Markdown，提供接近 Typora 的源码所见即所得显示，并带上滚轮缩放图片和 Markdown 思维导图。
 
-仓库：https://github.com/RiverAndTao/obsidian-format-hotkeys
+仓库：https://github.com/RiverAndTao/Obsidian_Editor
 
 ## 功能概览
 
@@ -51,17 +51,32 @@ Obsidian 插件：用快捷键和底部工具栏快速排版 Markdown，并提�
 - 选中文字后可直接高亮标注（工具栏「批注」、右键「高亮标注」，或 `Ctrl/Cmd+Q`），马上加上底色并打开批注框写注释（可留空）；再按一次取消。鼠标在高亮上停留一会儿也会弹出批注框，移开后马上收起，点进去即可改文字和颜色，弹出层会保持到在外面点击或按 Esc。源码模式下高亮开头和结尾各有一条紫色竖线，可以分别拖动调整范围。颜色可在插件设置里自定义、增删并调整顺序
 - 表格左右顶满、隔行灰底；浅色对齐 GitHub 主题，深色用略提亮的底与 Night 风格边框
 
+### 滚轮缩放图片
+
+按住修饰键（默认 Alt）把鼠标放在图片上滚动，即可放大或缩小。新的宽度写回 Markdown，例如 `![[图.png|500]]`。白板里的节点也可以用同一方式缩放。触发键、步长、初始大小和「是否缩放白板」在设置页 **Mousewheel Image zoom** 里，和原来的插件相同。
+
+这部分来自 [Mousewheel Image zoom](https://github.com/nicojeske/mousewheel-image-zoom)（Nico Jeske，MIT）。
+
+### 思维导图
+
+标题和列表可以按 XMind 的方式打开成思维导图，在导图里改节点会写回同一篇 Markdown。命令、右键菜单、代码块和设置页仍叫 **gogoga Mind Map**，原来的快捷键 id 不变。
+
+这部分来自 [gogoga Mind Map](https://github.com/JackWeiGogoga/gogoga-mindmap)（JackWei，MIT）。
+
+如果库里还开着 **Mousewheel Image zoom** 或 **gogoga Mind Map**，就继续用那两个插件，避免同一功能注册两次。把它们关掉之后，由 Obsidian_Editor 接手，并沿用原来的设置。
+
 ## 安装
 
 ### 手动安装
 
 1. 下载本仓库，或 Clone 后执行 `npm install && npm run build`
 2. 将下列文件复制到库的插件目录：  
-   `.obsidian/plugins/obsidian-format-hotkeys/`
+   `.obsidian/plugins/Obsidian_Editor/`
    - `main.js`
    - `manifest.json`
    - `styles.css`
-3. 在 Obsidian：**设置 → 第三方插件** 中启用 **Format Hotkeys**
+   - `embedded/`（滚轮缩放和思维导图）
+3. 在 Obsidian：**设置 → 第三方插件** 中启用 **Obsidian_Editor**
 
 ### 开发
 
@@ -78,12 +93,13 @@ npm run build:dev    # 监视模式，输出到 test/.obsidian/plugins/...
 3. 选中文字后点 **Tips**，可插入 `> [!tip]` 等 Callout。
 4. 选中文字后按 `Ctrl/Cmd+Q`，或点 **批注**、右键「高亮标注」，会直接加上底色，并打开批注框写注释（可留空）；再按一次取消。鼠标停在高亮上也会弹出批注框，移开后马上收起；点进去或右键「编辑批注」即可修改。源码模式下，高亮开头和结尾各有一条紫色竖线，可以分别拖动调整范围。颜色在插件设置的「批注颜色」里修改。
 5. 代码块第一行写成 ` ```jsp ` 后，HTML、JSP 脚本和 EL 会按语法上色。
-6. 更多命令：`Ctrl/Cmd + P` 搜索「Format Hotkeys」相关项。
+6. 更多命令：`Ctrl/Cmd + P` 搜索「Obsidian_Editor」。图片缩放和思维导图的命令仍显示为「Mousewheel Image zoom」「gogoga Mind Map」。
 
 ## 目录结构
 
 ```
 ├── src/                 # TypeScript 源码
+├── embedded/            # 内置的滚轮缩放与思维导图（含原作者 MIT 许可）
 ├── main.js              # 构建产物
 ├── styles.css           # 样式（含 Typora 模式）
 ├── manifest.json
@@ -98,3 +114,5 @@ npm run build:dev    # 监视模式，输出到 test/.obsidian/plugins/...
 ## License
 
 MIT
+
+滚轮缩放图片的程序与许可见 `embedded/mousewheel-image-zoom/`（Copyright (c) 2021 Nico Jeske）。思维导图的程序、样式与许可见 `embedded/gogoga-mindmap/`（Copyright (c) 2026 JackWei）。二者均为 MIT。
