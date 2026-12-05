@@ -4337,8 +4337,22 @@ function annoSearchRoot(hint) {
         hint.parentElement ||
         document.body);
 }
+function coversCallout(node, callout) {
+    const block = callout.getBoundingClientRect();
+    const rect = node.getBoundingClientRect();
+    if (block.width < 8 || block.height < 8 || rect.width < 1 || rect.height < 1) {
+        return false;
+    }
+    return rect.width > block.width * 0.92 && rect.height > block.height * 0.75;
+}
 function renderedAnnoNodes(ann, hint) {
-    const nodes = Array.from(annoSearchRoot(hint).querySelectorAll(".fh-anno")).filter((node) => !isAnnoBlock(node));
+    const callout = hint.closest(".callout");
+    const nodes = Array.from(annoSearchRoot(hint).querySelectorAll(".fh-anno")).filter((node) => {
+        if (isAnnoBlock(node)) {
+            return false;
+        }
+        return !(callout instanceof HTMLElement && coversCallout(node, callout));
+    });
     const id = (ann.id || hint.getAttribute("data-fh-id") || "").trim();
     if (id) {
         const byId = nodes.filter((node) => { var _a; return ((_a = node.getAttribute("data-fh-id")) !== null && _a !== void 0 ? _a : "") === id; });
@@ -4346,7 +4360,9 @@ function renderedAnnoNodes(ann, hint) {
             return byId;
         }
     }
-    if (!isAnnoBlock(hint) && hint.classList.contains("fh-anno")) {
+    if (!isAnnoBlock(hint) &&
+        hint.classList.contains("fh-anno") &&
+        !(callout instanceof HTMLElement && coversCallout(hint, callout))) {
         return [hint];
     }
     const text = annoVisibleText(ann.inner);
@@ -8332,9 +8348,9 @@ function registerJspPrismLanguages(prism) {
 }
 
 /**
- * 阅读视图和实时预览里的 callout 会把正文重新渲染。
- * 高亮若只留在源码装饰上，非编辑时就看不见，悬停也只能对着整块 callout。
- * 这里按原文把高亮补回渲染结果，盒子就落在文字旁边。
+ * 阅读视图和实时预览会把 callout 重新渲染。
+ * 高亮若只留在源码装饰上，不编辑时看不见，悬停框也会贴着整块 callout。
+ * 渲染之后按原文把高亮补回文字上，弹出层就能挨着高亮。
  */
 function registerAnnoCalloutProcessor(plugin) {
     plugin.registerMarkdownPostProcessor((el, ctx) => {
@@ -8342,35 +8358,33 @@ function registerAnnoCalloutProcessor(plugin) {
     }, 100);
 }
 function revealCalloutAnnotations(el, ctx) {
-    var _a;
-    const callouts = collectCallouts(el);
-    for (const callout of callouts) {
+    for (const callout of collectCallouts(el)) {
         revealEscapedAnnos(callout);
-        const info = (_a = ctx.getSectionInfo(callout)) !== null && _a !== void 0 ? _a : ctx.getSectionInfo(el);
-        if (!info) {
-            continue;
-        }
-        const source = info.text.split("\n").slice(info.lineStart, info.lineEnd + 1).join("\n");
-        const anns = findAnnotations(source).filter((ann) => annoVisibleText(ann.inner).length > 0);
-        if (!anns.length) {
-            continue;
-        }
-        if (callout.querySelectorAll(".fh-anno").length >= anns.length) {
+        const anns = annotationsInCallout(callout, el, ctx);
+        if (!anns.length || callout.querySelectorAll(".fh-anno").length >= anns.length) {
             continue;
         }
         const content = callout.querySelector(":scope > .callout-content");
         const title = callout.querySelector(":scope > .callout-title .callout-title-inner, :scope > .callout-title");
         const body = content instanceof HTMLElement ? content : callout;
-        let pending = anns.filter((ann) => alreadyWrapped(callout, ann) || !wrapAnnotation(body, ann));
-        pending = pending.filter((ann) => !alreadyWrapped(callout, ann));
-        if (title instanceof HTMLElement) {
-            for (const ann of pending) {
-                if (!alreadyWrapped(callout, ann)) {
-                    wrapAnnotation(title, ann);
-                }
+        for (const ann of anns) {
+            if (alreadyWrapped(callout, ann)) {
+                continue;
+            }
+            if (!wrapAnnotation(body, ann) && title instanceof HTMLElement && title !== body) {
+                wrapAnnotation(title, ann);
             }
         }
     }
+}
+function annotationsInCallout(callout, el, ctx) {
+    var _a;
+    const info = (_a = ctx.getSectionInfo(callout)) !== null && _a !== void 0 ? _a : ctx.getSectionInfo(el);
+    if (!info) {
+        return [];
+    }
+    const source = info.text.split("\n").slice(info.lineStart, info.lineEnd + 1).join("\n");
+    return findAnnotations(source).filter((ann) => annoVisibleText(ann.inner).length > 0);
 }
 function collectCallouts(el) {
     const found = [];
@@ -8391,10 +8405,17 @@ function collectCallouts(el) {
 }
 function alreadyWrapped(root, ann) {
     const id = ann.id.trim();
-    if (!id) {
-        return false;
+    return id !== "" && !!root.querySelector(`.fh-anno[data-fh-id="${id}"]`);
+}
+function fillAnnoSpan(span, ann) {
+    span.className = "fh-anno";
+    span.dataset.color = ann.color;
+    if (ann.id) {
+        span.dataset.fhId = ann.id;
     }
-    return !!root.querySelector(`.fh-anno[data-fh-id="${id}"]`);
+    if (ann.comment) {
+        span.dataset.comment = ann.comment;
+    }
 }
 function revealEscapedAnnos(root) {
     var _a, _b;
@@ -8412,10 +8433,7 @@ function revealEscapedAnnos(root) {
             continue;
         }
         const decoded = text.data.includes("&lt;") ? decodeBasic(text.data) : text.data;
-        if (!decoded.includes("fh-anno")) {
-            continue;
-        }
-        const anns = findAnnotations(decoded);
+        const anns = decoded.includes("fh-anno") ? findAnnotations(decoded) : [];
         if (!anns.length) {
             continue;
         }
@@ -8425,7 +8443,10 @@ function revealEscapedAnnos(root) {
             if (ann.from > cursor) {
                 frag.append(decoded.slice(cursor, ann.from));
             }
-            frag.append(createAnnoSpan(ann, ann.inner));
+            const span = document.createElement("span");
+            fillAnnoSpan(span, ann);
+            span.textContent = ann.inner;
+            frag.append(span);
             cursor = ann.to;
         }
         if (cursor < decoded.length) {
@@ -8441,19 +8462,6 @@ function decodeBasic(text) {
         .replace(/&quot;/g, '"')
         .replace(/&#39;/g, "'")
         .replace(/&amp;/g, "&");
-}
-function createAnnoSpan(ann, text) {
-    const span = document.createElement("span");
-    span.className = "fh-anno";
-    span.dataset.color = ann.color;
-    if (ann.id) {
-        span.dataset.fhId = ann.id;
-    }
-    if (ann.comment) {
-        span.dataset.comment = ann.comment;
-    }
-    span.textContent = text;
-    return span;
 }
 function collectText(root) {
     const pieces = [];
@@ -8471,19 +8479,20 @@ function collectText(root) {
     }
     return { raw, pieces };
 }
-function normalizeWithMap(value) {
+/** 把空白折成一个空格，并记下每个可见字符在原串里的位置 */
+function collapse(value) {
     const map = [];
     let text = "";
-    let pendingSpace = false;
+    let spaced = false;
     for (let i = 0; i < value.length; i++) {
         if (/\s/.test(value[i])) {
-            pendingSpace = text.length > 0;
+            spaced = text.length > 0;
             continue;
         }
-        if (pendingSpace) {
+        if (spaced) {
             text += " ";
             map.push(i);
-            pendingSpace = false;
+            spaced = false;
         }
         text += value[i];
         map.push(i);
@@ -8491,9 +8500,9 @@ function normalizeWithMap(value) {
     return { text, map };
 }
 function boundaryOk(text, at, length) {
+    const ascii = /[A-Za-z0-9]/;
     const before = at > 0 ? text.charAt(at - 1) : "";
     const after = text.charAt(at + length);
-    const ascii = /[A-Za-z0-9]/;
     if (before && ascii.test(before) && ascii.test(text.charAt(at))) {
         return false;
     }
@@ -8508,14 +8517,11 @@ function wrapAnnotation(root, ann) {
         return false;
     }
     const { raw, pieces } = collectText(root);
-    if (!raw) {
-        return false;
-    }
-    const norm = normalizeWithMap(raw);
+    const norm = collapse(raw);
     let from = 0;
     while (from <= norm.text.length - needle.length) {
         const at = norm.text.indexOf(needle, from);
-        if (at < 0) {
+        if (at < 0 || norm.map.length < at + needle.length) {
             return false;
         }
         if (!boundaryOk(norm.text, at, needle.length)) {
@@ -8524,11 +8530,11 @@ function wrapAnnotation(root, ann) {
         }
         const rawStart = norm.map[at];
         const rawEnd = norm.map[at + needle.length - 1] + 1;
-        return wrapRawRange(pieces, rawStart, rawEnd, ann);
+        return surround(pieces, rawStart, rawEnd, ann);
     }
     return false;
 }
-function wrapRawRange(pieces, rawStart, rawEnd, ann) {
+function surround(pieces, rawStart, rawEnd, ann) {
     const involved = pieces.filter((piece) => {
         const end = piece.start + piece.node.data.length;
         return end > rawStart && piece.start < rawEnd;
@@ -8543,21 +8549,14 @@ function wrapRawRange(pieces, rawStart, rawEnd, ann) {
     if (firstCut > 0 && firstCut < startNode.data.length) {
         startNode = startNode.splitText(firstCut);
     }
-    let endNode = last.node === first.node ? startNode : last.node;
+    const endNode = last.node === first.node ? startNode : last.node;
     const endBase = last.node === first.node ? first.start + firstCut : last.start;
     const endCut = rawEnd - endBase;
     if (endCut > 0 && endCut < endNode.data.length) {
         endNode.splitText(endCut);
     }
     const span = document.createElement("span");
-    span.className = "fh-anno";
-    span.dataset.color = ann.color;
-    if (ann.id) {
-        span.dataset.fhId = ann.id;
-    }
-    if (ann.comment) {
-        span.dataset.comment = ann.comment;
-    }
+    fillAnnoSpan(span, ann);
     const range = document.createRange();
     try {
         range.setStart(startNode, 0);

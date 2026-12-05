@@ -869,10 +869,23 @@ function annoSearchRoot(hint: HTMLElement): ParentNode {
     );
 }
 
+function coversCallout(node: HTMLElement, callout: HTMLElement): boolean {
+    const block = callout.getBoundingClientRect();
+    const rect = node.getBoundingClientRect();
+    if (block.width < 8 || block.height < 8 || rect.width < 1 || rect.height < 1) {
+        return false;
+    }
+    return rect.width > block.width * 0.92 && rect.height > block.height * 0.75;
+}
+
 function renderedAnnoNodes(ann: AnnotationSpan, hint: HTMLElement): HTMLElement[] {
-    const nodes = Array.from(annoSearchRoot(hint).querySelectorAll<HTMLElement>(".fh-anno")).filter(
-        (node) => !isAnnoBlock(node)
-    );
+    const callout = hint.closest(".callout");
+    const nodes = Array.from(annoSearchRoot(hint).querySelectorAll<HTMLElement>(".fh-anno")).filter((node) => {
+        if (isAnnoBlock(node)) {
+            return false;
+        }
+        return !(callout instanceof HTMLElement && coversCallout(node, callout));
+    });
     const id = (ann.id || hint.getAttribute("data-fh-id") || "").trim();
     if (id) {
         const byId = nodes.filter((node) => (node.getAttribute("data-fh-id") ?? "") === id);
@@ -880,7 +893,11 @@ function renderedAnnoNodes(ann: AnnotationSpan, hint: HTMLElement): HTMLElement[
             return byId;
         }
     }
-    if (!isAnnoBlock(hint) && hint.classList.contains("fh-anno")) {
+    if (
+        !isAnnoBlock(hint) &&
+        hint.classList.contains("fh-anno") &&
+        !(callout instanceof HTMLElement && coversCallout(hint, callout))
+    ) {
         return [hint];
     }
     const text = annoVisibleText(ann.inner);
