@@ -3708,23 +3708,6 @@ function selectionFromSnap(doc, snap) {
     }
     return { from: hit.from, to: hit.to, slice: doc.slice(hit.from, hit.to) };
 }
-/**
- * 双击渲染中的 callout 时，编辑器选区要落到原文里面，实时预览才会切回编辑。
- * 双击选中的词能对上就选中那段；对不上就把光标放进正文。
- */
-function editRangeForRenderedCallout(doc, snap) {
-    const hit = locateCalloutText(doc, snap);
-    if (hit) {
-        return hit;
-    }
-    const { lines, blocks } = parseCallouts(doc);
-    const block = chooseBlockByText(doc, lines, blocks, snap.calloutText, snap.pos);
-    if (!block) {
-        return null;
-    }
-    const at = pointInsideBlock(lines, block);
-    return { from: at, to: at };
-}
 /** 文档若在定位之后被改过，按原文片段找回同一段 */
 function rebaseRenderedSelection(doc, sel) {
     if (!sel.slice) {
@@ -4002,45 +3985,6 @@ function chooseBlock(doc, lines, blocks, snap, needle) {
         }
     }
     return best ? best.block : null;
-}
-function chooseBlockByText(doc, lines, blocks, calloutText, pos) {
-    const dom = collapseText(calloutText);
-    let best = null;
-    for (const block of blocks) {
-        const all = collapseChars(projectRegion(doc, lines, blocks, block, "all")).text;
-        if (dom && !textOverlaps(all, dom)) {
-            continue;
-        }
-        const score = textNear(all, dom);
-        const posDist = pos == null ? 0 : distanceTo(pos, block);
-        const size = block.to - block.from;
-        const better = !best ||
-            score < best.score - 1 ||
-            (Math.abs(score - best.score) <= 1 && posDist < best.posDist) ||
-            (score === best.score && posDist === best.posDist && size < best.size);
-        if (better) {
-            best = { block, score, posDist, size };
-        }
-    }
-    return best ? best.block : null;
-}
-function textOverlaps(visible, dom) {
-    const left = collapseText(visible);
-    const right = collapseText(dom);
-    if (!left || !right) {
-        return false;
-    }
-    return left.includes(right) || right.includes(left) || textNear(left, right) < 1000;
-}
-function pointInsideBlock(lines, block) {
-    if (block.endLine > block.headerLine) {
-        const line = lines[block.headerLine + 1];
-        return Math.min(line.contentStart, Math.max(line.start, line.end - 1));
-    }
-    if (block.titleEnd > block.titleStart) {
-        return block.titleStart;
-    }
-    return Math.min(block.to, block.from + 1);
 }
 function textNear(visible, dom) {
     const left = collapseText(visible);
@@ -6849,7 +6793,8 @@ function renderedCalloutTarget(target) {
         return null;
     }
     const el = target instanceof Element ? target : target.parentElement;
-    if (!el || el.closest(".fh-anno-tip, .fh-anno-modal, .edit-block-button, .callout-fold, button, input, textarea, select")) {
+    if (!el ||
+        el.closest("a, .fh-anno-tip, .fh-anno-modal, .edit-block-button, .callout-fold, button, input, textarea, select")) {
         return null;
     }
     const callout = el.closest(".callout");
@@ -6864,44 +6809,12 @@ function renderedCalloutTarget(target) {
     }
     return callout;
 }
-/** 渲染块自己吃掉了双击，编辑器不知道要进去。这里把选区写回原文，实时预览就会打开编辑。 */
-function openRenderedCallout(callout) {
+/**
+ * 单击、双击渲染中的 callout 只用来选文字，不把光标放进区块。
+ * 事件不到编辑器，实时预览就不会切回编辑；浏览器自己的选词仍然保留。
+ */
+function keepRenderedCallout(ev) {
     var _a;
-    if (!callout.isConnected) {
-        return;
-    }
-    const cm = view.EditorView.findFromDOM(callout);
-    if (!cm) {
-        return;
-    }
-    let pos = null;
-    try {
-        pos = cm.posAtDOM(callout, 0);
-    }
-    catch (_b) {
-        pos = null;
-    }
-    const doc = cm.state.doc.toString();
-    const taken = takeRenderedCalloutSnap((el) => cm.dom.contains(el), () => pos);
-    const snap = (_a = taken === null || taken === void 0 ? void 0 : taken.snap) !== null && _a !== void 0 ? _a : {
-        needle: "",
-        before: "",
-        part: "body",
-        calloutText: callout.innerText || callout.textContent || "",
-        pos,
-    };
-    const range = editRangeForRenderedCallout(doc, snap);
-    if (!range) {
-        return;
-    }
-    cm.focus();
-    cm.dispatch({
-        selection: state.EditorSelection.range(range.from, range.to),
-        scrollIntoView: true,
-        userEvent: "select",
-    });
-}
-function onCalloutDblClick(ev) {
     if (ev.button !== 0) {
         return;
     }
@@ -6909,18 +6822,39 @@ function onCalloutDblClick(ev) {
     if (!callout) {
         return;
     }
-    openRenderedCallout(callout);
+    const cm = view.EditorView.findFromDOM(callout);
+    const previous = (_a = cm === null || cm === void 0 ? void 0 : cm.state.selection) !== null && _a !== void 0 ? _a : null;
+    ev.stopPropagation();
+    if (!cm || !previous) {
+        return;
+    }
+    window.setTimeout(() => restoreCursorIfEnteredCallout(cm, previous), 0);
 }
-function onCalloutSecondDown(ev) {
-    if (ev.button !== 0 || ev.detail < 2) {
+function restoreCursorIfEnteredCallout(cm, previous) {
+    let doc = "";
+    try {
+        doc = cm.state.doc.toString();
+    }
+    catch (_a) {
         return;
     }
-    const callout = renderedCalloutTarget(ev.target);
-    if (!callout) {
+    const head = cm.state.selection.main.head;
+    if (offsetOutsideCallout(doc, head) == null) {
         return;
     }
-    // 等浏览器先选中双击的那个词，再把选区写回原文
-    window.setTimeout(() => openRenderedCallout(callout), 0);
+    const prevHead = Math.min(previous.main.head, doc.length);
+    if (offsetOutsideCallout(doc, prevHead) == null) {
+        cm.dispatch({ selection: previous, userEvent: "select" });
+        return;
+    }
+    const outside = offsetOutsideCallout(doc, head);
+    if (outside == null) {
+        return;
+    }
+    cm.dispatch({
+        selection: state.EditorSelection.cursor(outside),
+        userEvent: "select",
+    });
 }
 function installAnnotationHover(plugin) {
     hoverApp = plugin.app;
@@ -6930,8 +6864,10 @@ function installAnnotationHover(plugin) {
     plugin.registerDomEvent(document, "keydown", onKeyDown, true);
     plugin.registerDomEvent(document, "selectionchange", () => noteCalloutDomSelection());
     plugin.registerDomEvent(document, "pointerdown", () => clearCalloutSelectionCache(), true);
-    plugin.registerDomEvent(document, "mousedown", onCalloutSecondDown, true);
-    plugin.registerDomEvent(document, "dblclick", onCalloutDblClick, true);
+    plugin.registerDomEvent(document, "pointerdown", keepRenderedCallout, true);
+    plugin.registerDomEvent(document, "mousedown", keepRenderedCallout, true);
+    plugin.registerDomEvent(document, "click", keepRenderedCallout, true);
+    plugin.registerDomEvent(document, "dblclick", keepRenderedCallout, true);
     window.addEventListener("scroll", onScroll, true);
     window.addEventListener("resize", onWindowResize);
     window.addEventListener("pointermove", onPointerMove, true);

@@ -154,7 +154,7 @@ body.typora-mode-active .markdown-rendered font,
 body.typora-mode-active .markdown-preview-view font,
 body.typora-mode-active .markdown-source-view.mod-cm6 .cm-html-embed:not(:has(table)):not(:has(.callout)),
 body.typora-mode-active .markdown-source-view.mod-cm6 .cm-embed-block:not(:has(table)):not(.cm-table-widget):not(.image-embed):not(.cm-callout):not(:has(.callout)) {
-    /* 行内 HTML（如 <font>）必须留在正文流里，否则会几个字就断行。callout 要保持整块，双击才能进入编辑。 */
+    /* 行内 HTML（如 <font>）必须留在正文流里，否则会几个字就断行。callout 仍按整块排，不要被收成行内。 */
     display: inline !important;
     width: auto !important;
     max-width: none !important;

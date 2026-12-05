@@ -1,9 +1,4 @@
-import {
-    editRangeForRenderedCallout,
-    locateCalloutText,
-    offsetOutsideCallout,
-    type CalloutLocateSnap,
-} from "../src/callout-selection";
+import { locateCalloutText, offsetOutsideCallout, type CalloutLocateSnap } from "../src/callout-selection";
 
 function assert(cond: boolean, message: string): void {
     if (!cond) {
@@ -113,19 +108,6 @@ function run(): void {
 
     const heading = "> [!note]\n> ## 小节标题\n";
     assert(sliceOf(heading, { needle: "小节", part: "body", calloutText: "小节标题" }) === "小节", "标题语法");
-
-    const editable = "> [!note] 标题\n> 第一行文字\n";
-    const word = editRangeForRenderedCallout(
-        editable,
-        snap({ needle: "第一行", part: "body", calloutText: "标题\n第一行文字" })
-    );
-    assert(word != null && editable.slice(word.from, word.to) === "第一行", "双击选中的词回到原文");
-    const caret = editRangeForRenderedCallout(
-        editable,
-        snap({ needle: "", part: "body", calloutText: "标题\n第一行文字" })
-    );
-    assert(caret != null && caret.from === caret.to, "对不上词时放下光标");
-    assert(editable.charAt(caret!.from) === "第", "光标落在正文上");
 
     console.log("callout selection ok");
 }

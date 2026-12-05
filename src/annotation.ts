@@ -19,7 +19,6 @@ import {
 } from "./annotation-geom";
 import {
     clearCalloutSelectionCache,
-    editRangeForRenderedCallout,
     noteCalloutDomSelection,
     offsetOutsideCallout,
     rebaseRenderedSelection,
@@ -2611,7 +2610,12 @@ function renderedCalloutTarget(target: EventTarget | null): HTMLElement | null {
         return null;
     }
     const el = target instanceof Element ? target : target.parentElement;
-    if (!el || el.closest(".fh-anno-tip, .fh-anno-modal, .edit-block-button, .callout-fold, button, input, textarea, select")) {
+    if (
+        !el ||
+        el.closest(
+            "a, .fh-anno-tip, .fh-anno-modal, .edit-block-button, .callout-fold, button, input, textarea, select"
+        )
+    ) {
         return null;
     }
     const callout = el.closest(".callout");
@@ -2627,46 +2631,11 @@ function renderedCalloutTarget(target: EventTarget | null): HTMLElement | null {
     return callout;
 }
 
-/** 渲染块自己吃掉了双击，编辑器不知道要进去。这里把选区写回原文，实时预览就会打开编辑。 */
-function openRenderedCallout(callout: HTMLElement): void {
-    if (!callout.isConnected) {
-        return;
-    }
-    const cm = EditorView.findFromDOM(callout);
-    if (!cm) {
-        return;
-    }
-    let pos: number | null = null;
-    try {
-        pos = cm.posAtDOM(callout, 0);
-    } catch {
-        pos = null;
-    }
-    const doc = cm.state.doc.toString();
-    const taken = takeRenderedCalloutSnap(
-        (el) => cm.dom.contains(el),
-        () => pos
-    );
-    const snap = taken?.snap ?? {
-        needle: "",
-        before: "",
-        part: "body" as const,
-        calloutText: callout.innerText || callout.textContent || "",
-        pos,
-    };
-    const range = editRangeForRenderedCallout(doc, snap);
-    if (!range) {
-        return;
-    }
-    cm.focus();
-    cm.dispatch({
-        selection: EditorSelection.range(range.from, range.to),
-        scrollIntoView: true,
-        userEvent: "select",
-    });
-}
-
-function onCalloutDblClick(ev: MouseEvent): void {
+/**
+ * 单击、双击渲染中的 callout 只用来选文字，不把光标放进区块。
+ * 事件不到编辑器，实时预览就不会切回编辑；浏览器自己的选词仍然保留。
+ */
+function keepRenderedCallout(ev: MouseEvent): void {
     if (ev.button !== 0) {
         return;
     }
@@ -2674,19 +2643,39 @@ function onCalloutDblClick(ev: MouseEvent): void {
     if (!callout) {
         return;
     }
-    openRenderedCallout(callout);
+    const cm = EditorView.findFromDOM(callout);
+    const previous = cm?.state.selection ?? null;
+    ev.stopPropagation();
+    if (!cm || !previous) {
+        return;
+    }
+    window.setTimeout(() => restoreCursorIfEnteredCallout(cm, previous), 0);
 }
 
-function onCalloutSecondDown(ev: MouseEvent): void {
-    if (ev.button !== 0 || ev.detail < 2) {
+function restoreCursorIfEnteredCallout(cm: EditorView, previous: EditorSelection): void {
+    let doc = "";
+    try {
+        doc = cm.state.doc.toString();
+    } catch {
         return;
     }
-    const callout = renderedCalloutTarget(ev.target);
-    if (!callout) {
+    const head = cm.state.selection.main.head;
+    if (offsetOutsideCallout(doc, head) == null) {
         return;
     }
-    // 等浏览器先选中双击的那个词，再把选区写回原文
-    window.setTimeout(() => openRenderedCallout(callout), 0);
+    const prevHead = Math.min(previous.main.head, doc.length);
+    if (offsetOutsideCallout(doc, prevHead) == null) {
+        cm.dispatch({ selection: previous, userEvent: "select" });
+        return;
+    }
+    const outside = offsetOutsideCallout(doc, head);
+    if (outside == null) {
+        return;
+    }
+    cm.dispatch({
+        selection: EditorSelection.cursor(outside),
+        userEvent: "select",
+    });
 }
 
 export function installAnnotationHover(plugin: Plugin): void {
@@ -2697,8 +2686,10 @@ export function installAnnotationHover(plugin: Plugin): void {
     plugin.registerDomEvent(document, "keydown", onKeyDown, true);
     plugin.registerDomEvent(document, "selectionchange", () => noteCalloutDomSelection());
     plugin.registerDomEvent(document, "pointerdown", () => clearCalloutSelectionCache(), true);
-    plugin.registerDomEvent(document, "mousedown", onCalloutSecondDown, true);
-    plugin.registerDomEvent(document, "dblclick", onCalloutDblClick, true);
+    plugin.registerDomEvent(document, "pointerdown", keepRenderedCallout, true);
+    plugin.registerDomEvent(document, "mousedown", keepRenderedCallout, true);
+    plugin.registerDomEvent(document, "click", keepRenderedCallout, true);
+    plugin.registerDomEvent(document, "dblclick", keepRenderedCallout, true);
     window.addEventListener("scroll", onScroll, true);
     window.addEventListener("resize", onWindowResize);
     window.addEventListener("pointermove", onPointerMove, true);
