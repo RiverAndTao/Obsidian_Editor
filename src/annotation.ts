@@ -1,4 +1,4 @@
-import { RangeSetBuilder, type Extension } from "@codemirror/state";
+import { EditorSelection, RangeSetBuilder, type Extension } from "@codemirror/state";
 import { Decoration, type DecorationSet, EditorView, ViewPlugin, type ViewUpdate } from "@codemirror/view";
 import { gripEdges, lineFragments } from "./annotation-edges";
 import { Editor, MarkdownView, Menu, Modal, Notice, Plugin, type App } from "obsidian";
@@ -17,6 +17,16 @@ import {
     snapUnwrappedIndex,
     unwrapPos,
 } from "./annotation-geom";
+import {
+    clearCalloutSelectionCache,
+    noteCalloutDomSelection,
+    offsetOutsideCallout,
+    rebaseRenderedSelection,
+    sameVisibleText,
+    selectionFromSnap,
+    takeRenderedCalloutSnap,
+    type RenderedCalloutSelection,
+} from "./callout-selection";
 
 /**
  * 选区高亮 + 悬停批注。
@@ -444,10 +454,87 @@ function placeCursor(editor: Editor, offset: number): void {
 
 /** 选中文字直接高亮，并打开批注框。光标或选区已在高亮内时取消这一段。 */
 export function promptAnnotation(app: App, editor: Editor): void {
-    void runPromptAnnotation(app, editor);
+    // 渲染中的 callout 不占编辑器选区，必须在 await 之前把页面选区对回原文
+    const rendered = captureRenderedCallout(editor);
+    void runPromptAnnotation(app, editor, rendered);
 }
 
-async function runPromptAnnotation(app: App, editor: Editor): Promise<void> {
+function captureRenderedCallout(editor: Editor): RenderedCalloutSelection | null {
+    const cm = cmOf(editor);
+    if (!cm) {
+        return null;
+    }
+    const taken = takeRenderedCalloutSnap(
+        (el) => cm.dom.contains(el),
+        (el) => {
+            try {
+                return cm.posAtDOM(el, 0);
+            } catch {
+                return null;
+            }
+        }
+    );
+    if (!taken) {
+        return null;
+    }
+    let doc = "";
+    try {
+        doc = editor.getValue();
+    } catch {
+        return null;
+    }
+    const located = selectionFromSnap(doc, taken.snap);
+    if (!located) {
+        return {
+            from: -1,
+            to: -1,
+            slice: "",
+            needle: taken.snap.needle,
+            live: taken.live,
+            located: false,
+        };
+    }
+    return {
+        from: located.from,
+        to: located.to,
+        slice: located.slice,
+        needle: taken.snap.needle,
+        live: taken.live,
+        located: true,
+    };
+}
+
+/** 改文和移开光标放在同一次更新里，避免 callout 先被点进编辑再跳出来 */
+function commitRenderedEdit(
+    editor: Editor,
+    doc: string,
+    from: number,
+    to: number,
+    insert: string,
+    inside: number,
+    fallback: number
+): void {
+    const next = doc.slice(0, from) + insert + doc.slice(to);
+    const outside = offsetOutsideCallout(next, inside);
+    const cursor = Math.max(0, Math.min(outside == null ? fallback : outside, next.length));
+    const cm = cmOf(editor);
+    if (!cm) {
+        editor.replaceRange(insert, offsetToPos(doc, from), offsetToPos(doc, to));
+        placeCursor(editor, cursor);
+        return;
+    }
+    cm.dispatch({
+        changes: { from, to, insert },
+        selection: EditorSelection.cursor(cursor),
+        userEvent: "input",
+    });
+}
+
+async function runPromptAnnotation(
+    app: App,
+    editor: Editor,
+    rendered: RenderedCalloutSelection | null
+): Promise<void> {
     if (session?.resize) {
         endResize(true);
     }
@@ -462,8 +549,28 @@ async function runPromptAnnotation(app: App, editor: Editor): Promise<void> {
     }
     const rawFrom = posToOffset(doc, editor.getCursor("from"));
     const rawTo = posToOffset(doc, editor.getCursor("to"));
-    const from = Math.min(rawFrom, rawTo);
-    const to = Math.max(rawFrom, rawTo);
+    let from = Math.min(rawFrom, rawTo);
+    let to = Math.max(rawFrom, rawTo);
+    let usedRendered = false;
+    let renderedMiss = false;
+    if (rendered) {
+        const editorText = doc.slice(from, to);
+        const editorEmpty = from === to || !editorText.trim();
+        const preferRendered = editorEmpty || (rendered.live && !sameVisibleText(editorText, rendered.needle));
+        if (preferRendered) {
+            const loc = rendered.located ? rebaseRenderedSelection(doc, rendered) : null;
+            if (loc) {
+                from = loc.from;
+                to = loc.to;
+                usedRendered = true;
+            } else if (editorEmpty) {
+                renderedMiss = true;
+            }
+        }
+    }
+    const emptyNotice = (): void => {
+        new Notice(renderedMiss ? "选中的文字没能对应到原文" : "请先选中要高亮的文字");
+    };
     const hit = annotationTouching(doc, from, to);
     if (hit && from >= hit.innerFrom && to <= hit.innerTo) {
         const target = resolveAnnotation(doc, hit) ?? hit;
@@ -473,14 +580,18 @@ async function runPromptAnnotation(app: App, editor: Editor): Promise<void> {
         }
         const openLen = target.innerFrom - target.from;
         const cursor = from === to ? from : to;
-        editor.replaceRange(target.inner, offsetToPos(doc, target.from), offsetToPos(doc, target.to));
         const shifted = cursor >= target.innerFrom && cursor <= target.innerTo ? cursor - openLen : target.from;
         const clamped = Math.max(target.from, Math.min(shifted, target.from + target.inner.length));
-        placeCursor(editor, clamped);
+        if (usedRendered) {
+            commitRenderedEdit(editor, doc, target.from, target.to, target.inner, target.from, clamped);
+        } else {
+            editor.replaceRange(target.inner, offsetToPos(doc, target.from), offsetToPos(doc, target.to));
+            placeCursor(editor, clamped);
+        }
         return;
     }
     if (from === to) {
-        new Notice("请先选中要高亮的文字");
+        emptyNotice();
         return;
     }
     if (hit) {
@@ -493,7 +604,7 @@ async function runPromptAnnotation(app: App, editor: Editor): Promise<void> {
     }
     const selected = doc.slice(from, to);
     if (!selected.trim()) {
-        new Notice("请先选中要高亮的文字");
+        emptyNotice();
         return;
     }
     if (/<\/?span\b/i.test(selected)) {
@@ -502,10 +613,14 @@ async function runPromptAnnotation(app: App, editor: Editor): Promise<void> {
     }
     const id = createId(doc);
     const built = buildAnnotation(selected, fallbackColor(), "", id);
-    editor.replaceRange(built, offsetToPos(doc, from), offsetToPos(doc, to));
     const innerEnd = built.indexOf(">") + 1 + selected.length;
-    placeCursor(editor, from + innerEnd);
-    openCommentAfterHighlight(app, editor, id);
+    if (usedRendered) {
+        commitRenderedEdit(editor, doc, from, to, built, from, from + innerEnd);
+    } else {
+        editor.replaceRange(built, offsetToPos(doc, from), offsetToPos(doc, to));
+        placeCursor(editor, from + innerEnd);
+    }
+    openCommentAfterHighlight(app, editor, id, usedRendered ? 24 : 8);
 }
 
 export async function editAnnotation(app: App, editor: Editor, ann: AnnotationSpan): Promise<void> {
@@ -1749,7 +1864,7 @@ function mountCommentEditor(app: App, editor: Editor, id: string): boolean {
     return true;
 }
 
-function openCommentAfterHighlight(app: App, editor: Editor, id: string): void {
+function openCommentAfterHighlight(app: App, editor: Editor, id: string, tries = 8): void {
     cancelShow();
     const token = ++commentOpenToken;
     const attempt = (left: number): void => {
@@ -1774,7 +1889,7 @@ function openCommentAfterHighlight(app: App, editor: Editor, id: string): void {
         }
         void editCommentById(app, editor, id);
     };
-    attempt(8);
+    attempt(tries);
 }
 
 /** 悬浮框没挂上时仍打开输入窗口，避免高亮之后没法写注释 */
@@ -2175,6 +2290,12 @@ function onPointerDown(ev: PointerEvent): void {
 }
 
 function onKeyDown(ev: KeyboardEvent): void {
+    // 带修饰键的快捷键可能马上清掉预览选区，先把 callout 里的选区记下来
+    if (ev.ctrlKey || ev.metaKey || ev.altKey) {
+        noteCalloutDomSelection();
+    } else if (!ev.shiftKey && ev.key !== "Shift" && ev.key !== "Control" && ev.key !== "Alt" && ev.key !== "Meta") {
+        clearCalloutSelectionCache();
+    }
     if (ev.key !== "Escape" || (!session && !showHost)) {
         return;
     }
@@ -2491,6 +2612,8 @@ export function installAnnotationHover(plugin: Plugin): void {
     plugin.registerDomEvent(document, "mouseout", onMouseOut);
     plugin.registerDomEvent(document, "pointerdown", onPointerDown);
     plugin.registerDomEvent(document, "keydown", onKeyDown, true);
+    plugin.registerDomEvent(document, "selectionchange", () => noteCalloutDomSelection());
+    plugin.registerDomEvent(document, "pointerdown", () => clearCalloutSelectionCache(), true);
     window.addEventListener("scroll", onScroll, true);
     window.addEventListener("resize", onWindowResize);
     window.addEventListener("pointermove", onPointerMove, true);
