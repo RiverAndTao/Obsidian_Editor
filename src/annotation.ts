@@ -19,6 +19,7 @@ import {
 } from "./annotation-geom";
 import {
     clearCalloutSelectionCache,
+    editRangeForRenderedCallout,
     noteCalloutDomSelection,
     offsetOutsideCallout,
     rebaseRenderedSelection,
@@ -2605,6 +2606,89 @@ noteAnnotationDocChanged = (view: EditorView): void => {
     });
 };
 
+function renderedCalloutTarget(target: EventTarget | null): HTMLElement | null {
+    if (!(target instanceof Node)) {
+        return null;
+    }
+    const el = target instanceof Element ? target : target.parentElement;
+    if (!el || el.closest(".fh-anno-tip, .fh-anno-modal, .edit-block-button, .callout-fold, button, input, textarea, select")) {
+        return null;
+    }
+    const callout = el.closest(".callout");
+    if (!(callout instanceof HTMLElement) || !callout.getAttribute("data-callout")) {
+        return null;
+    }
+    if (!callout.closest(".markdown-source-view")) {
+        return null;
+    }
+    if (callout.closest(".internal-embed, .markdown-embed, .popover, .hover-popover")) {
+        return null;
+    }
+    return callout;
+}
+
+/** 渲染块自己吃掉了双击，编辑器不知道要进去。这里把选区写回原文，实时预览就会打开编辑。 */
+function openRenderedCallout(callout: HTMLElement): void {
+    if (!callout.isConnected) {
+        return;
+    }
+    const cm = EditorView.findFromDOM(callout);
+    if (!cm) {
+        return;
+    }
+    let pos: number | null = null;
+    try {
+        pos = cm.posAtDOM(callout, 0);
+    } catch {
+        pos = null;
+    }
+    const doc = cm.state.doc.toString();
+    const taken = takeRenderedCalloutSnap(
+        (el) => cm.dom.contains(el),
+        () => pos
+    );
+    const snap = taken?.snap ?? {
+        needle: "",
+        before: "",
+        part: "body" as const,
+        calloutText: callout.innerText || callout.textContent || "",
+        pos,
+    };
+    const range = editRangeForRenderedCallout(doc, snap);
+    if (!range) {
+        return;
+    }
+    cm.focus();
+    cm.dispatch({
+        selection: EditorSelection.range(range.from, range.to),
+        scrollIntoView: true,
+        userEvent: "select",
+    });
+}
+
+function onCalloutDblClick(ev: MouseEvent): void {
+    if (ev.button !== 0) {
+        return;
+    }
+    const callout = renderedCalloutTarget(ev.target);
+    if (!callout) {
+        return;
+    }
+    openRenderedCallout(callout);
+}
+
+function onCalloutSecondDown(ev: MouseEvent): void {
+    if (ev.button !== 0 || ev.detail < 2) {
+        return;
+    }
+    const callout = renderedCalloutTarget(ev.target);
+    if (!callout) {
+        return;
+    }
+    // 等浏览器先选中双击的那个词，再把选区写回原文
+    window.setTimeout(() => openRenderedCallout(callout), 0);
+}
+
 export function installAnnotationHover(plugin: Plugin): void {
     hoverApp = plugin.app;
     plugin.registerDomEvent(document, "mouseover", onMouseOver);
@@ -2613,6 +2697,8 @@ export function installAnnotationHover(plugin: Plugin): void {
     plugin.registerDomEvent(document, "keydown", onKeyDown, true);
     plugin.registerDomEvent(document, "selectionchange", () => noteCalloutDomSelection());
     plugin.registerDomEvent(document, "pointerdown", () => clearCalloutSelectionCache(), true);
+    plugin.registerDomEvent(document, "mousedown", onCalloutSecondDown, true);
+    plugin.registerDomEvent(document, "dblclick", onCalloutDblClick, true);
     window.addEventListener("scroll", onScroll, true);
     window.addEventListener("resize", onWindowResize);
     window.addEventListener("pointermove", onPointerMove, true);

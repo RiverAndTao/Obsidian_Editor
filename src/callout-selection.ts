@@ -129,6 +129,24 @@ export function selectionFromSnap(
     return { from: hit.from, to: hit.to, slice: doc.slice(hit.from, hit.to) };
 }
 
+/**
+ * 双击渲染中的 callout 时，编辑器选区要落到原文里面，实时预览才会切回编辑。
+ * 双击选中的词能对上就选中那段；对不上就把光标放进正文。
+ */
+export function editRangeForRenderedCallout(doc: string, snap: CalloutLocateSnap): { from: number; to: number } | null {
+    const hit = locateCalloutText(doc, snap);
+    if (hit) {
+        return hit;
+    }
+    const { lines, blocks } = parseCallouts(doc);
+    const block = chooseBlockByText(doc, lines, blocks, snap.calloutText, snap.pos);
+    if (!block) {
+        return null;
+    }
+    const at = pointInsideBlock(lines, block);
+    return { from: at, to: at };
+}
+
 /** 文档若在定位之后被改过，按原文片段找回同一段 */
 export function rebaseRenderedSelection(
     doc: string,
@@ -430,6 +448,55 @@ function chooseBlock(
         }
     }
     return best ? best.block : null;
+}
+
+function chooseBlockByText(
+    doc: string,
+    lines: DocLine[],
+    blocks: Block[],
+    calloutText: string,
+    pos: number | null
+): Block | null {
+    const dom = collapseText(calloutText);
+    let best: { block: Block; score: number; posDist: number; size: number } | null = null;
+    for (const block of blocks) {
+        const all = collapseChars(projectRegion(doc, lines, blocks, block, "all")).text;
+        if (dom && !textOverlaps(all, dom)) {
+            continue;
+        }
+        const score = textNear(all, dom);
+        const posDist = pos == null ? 0 : distanceTo(pos, block);
+        const size = block.to - block.from;
+        const better =
+            !best ||
+            score < best.score - 1 ||
+            (Math.abs(score - best.score) <= 1 && posDist < best.posDist) ||
+            (score === best.score && posDist === best.posDist && size < best.size);
+        if (better) {
+            best = { block, score, posDist, size };
+        }
+    }
+    return best ? best.block : null;
+}
+
+function textOverlaps(visible: string, dom: string): boolean {
+    const left = collapseText(visible);
+    const right = collapseText(dom);
+    if (!left || !right) {
+        return false;
+    }
+    return left.includes(right) || right.includes(left) || textNear(left, right) < 1000;
+}
+
+function pointInsideBlock(lines: DocLine[], block: Block): number {
+    if (block.endLine > block.headerLine) {
+        const line = lines[block.headerLine + 1];
+        return Math.min(line.contentStart, Math.max(line.start, line.end - 1));
+    }
+    if (block.titleEnd > block.titleStart) {
+        return block.titleStart;
+    }
+    return Math.min(block.to, block.from + 1);
 }
 
 function textNear(visible: string, dom: string): number {
