@@ -9713,6 +9713,314 @@ function surround(pieces, rawStart, rawEnd, ann) {
     }
 }
 
+const MARK = /^@(stem|answer|analysis|book|h|v)(?:[ \t]+(.*))?$/;
+function emptyPiece(label) {
+    return { label, stem: "", answer: "", analysis: "", book: "" };
+}
+function trimBlock(text) {
+    return text.replace(/^\n+/, "").replace(/\s+$/, "");
+}
+/** 题干里的勾选会把答案露出来，显示前一律改成未勾选。 */
+function maskStem(stem) {
+    return stem.replace(/^(\s*(?:[-*+]|\d+[.)])\s*)\[[xX]\]/gm, "$1[ ]");
+}
+function parseExam(source) {
+    var _a;
+    const base = emptyPiece("原题");
+    const horizontal = [];
+    const vertical = [];
+    let piece = base;
+    let field = null;
+    let buf = [];
+    const flush = () => {
+        if (!field) {
+            buf = [];
+            return;
+        }
+        const text = trimBlock(buf.join("\n"));
+        piece[field] = piece[field] && text ? `${piece[field]}\n${text}` : text || piece[field];
+        buf = [];
+    };
+    for (const line of source.split(/\r?\n/)) {
+        const matched = line.match(MARK);
+        if (!matched) {
+            if (field)
+                buf.push(line);
+            continue;
+        }
+        flush();
+        const kind = matched[1];
+        const label = ((_a = matched[2]) !== null && _a !== void 0 ? _a : "").trim();
+        if (kind === "h" || kind === "v") {
+            piece = emptyPiece(label);
+            (kind === "h" ? horizontal : vertical).push(piece);
+            field = null;
+            continue;
+        }
+        field = kind;
+    }
+    flush();
+    return { base, horizontal, vertical };
+}
+function isInlineExam(source) {
+    return /^@(stem|answer|analysis|book|h|v)(?:\s|$)/m.test(source);
+}
+/** 代码块里只写题号时，到当前笔记旁边的隐藏目录里取题。 */
+function examFilePath(sourcePath, spec) {
+    const name = spec.trim().replace(/^file:\s*/i, "").replace(/\\/g, "/");
+    if (!name || name.split("/").some((part) => part === "..")) {
+        throw new Error("题目路径不合法");
+    }
+    const slash = sourcePath.lastIndexOf("/");
+    const dir = slash >= 0 ? sourcePath.slice(0, slash + 1) : "";
+    const file = slash >= 0 ? sourcePath.slice(slash + 1) : sourcePath;
+    const base = file.replace(/\.md$/i, "");
+    if (name.includes("/")) {
+        return dir + name.replace(/^\.\//, "");
+    }
+    const md = /\.md$/i.test(name) ? name : `${name}.md`;
+    return `${dir}.${base}/${md}`;
+}
+
+const PANELS = [
+    { id: "answer", text: "答案" },
+    { id: "analysis", text: "解析" },
+    { id: "book", text: "课本" },
+];
+class ExamCardView extends ObsidianApi.MarkdownRenderChild {
+    constructor(containerEl, app, source, sourcePath) {
+        super(containerEl);
+        this.app = app;
+        this.source = source;
+        this.sourcePath = sourcePath;
+        this.doc = null;
+        this.axis = "base";
+        this.index = 0;
+        this.open = { answer: false, analysis: false, book: false };
+        this.dead = false;
+        this.paintToken = 0;
+        this.parts = new Map();
+        this.buttons = new Map();
+    }
+    onload() {
+        void this.mount();
+    }
+    onunload() {
+        this.dead = true;
+    }
+    mount() {
+        return __awaiter(this, void 0, void 0, function* () {
+            this.root = this.containerEl.createDiv({ cls: "fh-exam" });
+            try {
+                const text = yield this.loadText();
+                if (this.dead)
+                    return;
+                this.doc = parseExam(text);
+            }
+            catch (err) {
+                this.showError(err instanceof Error ? err.message : "题目没有读出来");
+                return;
+            }
+            if (!this.doc.base.stem && !this.doc.base.answer) {
+                this.showError("这道题还没有题干。隐藏目录里的文件需要用 @stem、@answer、@analysis、@book 分段。");
+                return;
+            }
+            this.build();
+            yield this.paint();
+        });
+    }
+    loadText() {
+        return __awaiter(this, void 0, void 0, function* () {
+            if (isInlineExam(this.source))
+                return this.source;
+            const path = examFilePath(this.sourcePath, this.source);
+            const adapter = this.app.vault.adapter;
+            if (!(yield adapter.exists(path))) {
+                throw new Error(`找不到 ${path}`);
+            }
+            return adapter.read(path);
+        });
+    }
+    showError(message) {
+        this.root.createEl("p", { cls: "fh-exam-error", text: message });
+    }
+    build() {
+        const bar = this.root.createDiv({ cls: "fh-exam-bar" });
+        bar.addEventListener("pointerdown", (ev) => ev.stopPropagation());
+        bar.addEventListener("mousedown", (ev) => ev.stopPropagation());
+        bar.addEventListener("click", (ev) => {
+            const btn = ev.target.closest("button");
+            if (!(btn instanceof HTMLButtonElement) || btn.disabled)
+                return;
+            ev.preventDefault();
+            ev.stopPropagation();
+            const act = btn.dataset.act;
+            if (act === "answer" || act === "analysis" || act === "book") {
+                this.open[act] = !this.open[act];
+                void this.paint();
+                return;
+            }
+            if (act === "h")
+                this.step("h");
+            else if (act === "v")
+                this.step("v");
+            else if (act === "base")
+                this.step("base");
+        });
+        for (const panel of PANELS) {
+            this.buttons.set(panel.id, bar.createEl("button", { text: panel.text, attr: { type: "button", "data-act": panel.id } }));
+        }
+        bar.createSpan({ cls: "fh-exam-sep" });
+        this.buttons.set("h", bar.createEl("button", {
+            attr: { type: "button", "data-act": "h", title: "同一难度：换条件，或换成另一种算法" },
+        }));
+        this.buttons.set("v", bar.createEl("button", {
+            attr: { type: "button", "data-act": "v", title: "还是这个知识点，难度加深" },
+        }));
+        this.buttons.set("base", bar.createEl("button", {
+            text: "原题",
+            attr: { type: "button", "data-act": "base" },
+        }));
+        this.tagEl = this.root.createDiv({ cls: "fh-exam-tag" });
+        this.stemEl = this.root.createDiv({ cls: "fh-exam-stem" });
+        this.panelEls = {
+            answer: this.root.createDiv({ cls: "fh-exam-panel", attr: { "data-panel": "answer" } }),
+            analysis: this.root.createDiv({ cls: "fh-exam-panel", attr: { "data-panel": "analysis" } }),
+            book: this.root.createDiv({ cls: "fh-exam-panel", attr: { "data-panel": "book" } }),
+        };
+    }
+    step(act) {
+        const doc = this.doc;
+        if (!doc)
+            return;
+        if (act === "base") {
+            this.axis = "base";
+            this.index = 0;
+        }
+        else if (act === "h") {
+            if (!doc.horizontal.length)
+                return;
+            if (this.axis !== "h") {
+                this.axis = "h";
+                this.index = 0;
+            }
+            else if (this.index + 1 < doc.horizontal.length) {
+                this.index += 1;
+            }
+            else {
+                this.axis = "base";
+                this.index = 0;
+            }
+        }
+        else if (!doc.vertical.length) {
+            return;
+        }
+        else if (this.axis !== "v") {
+            this.axis = "v";
+            this.index = 0;
+        }
+        else if (this.index + 1 < doc.vertical.length) {
+            this.index += 1;
+        }
+        else {
+            this.axis = "base";
+            this.index = 0;
+        }
+        this.open = { answer: false, analysis: false, book: false };
+        void this.paint();
+    }
+    current() {
+        const doc = this.doc;
+        if (this.axis === "h")
+            return doc.horizontal[this.index];
+        if (this.axis === "v")
+            return doc.vertical[this.index];
+        return doc.base;
+    }
+    paint() {
+        return __awaiter(this, void 0, void 0, function* () {
+            const doc = this.doc;
+            if (!doc || this.dead)
+                return;
+            const token = ++this.paintToken;
+            const piece = this.current();
+            this.syncButtons(doc, piece);
+            const tag = this.axis === "base" ? "" : `${this.axis === "h" ? "横向" : "纵向"}${piece.label ? " · " + piece.label : ""}`;
+            this.tagEl.textContent = tag;
+            this.tagEl.toggleAttribute("hidden", tag === "");
+            yield this.fill(this.stemEl, maskStem(piece.stem) || "（这道变式还没有题干）", token);
+            if (token !== this.paintToken || this.dead)
+                return;
+            for (const panel of PANELS) {
+                const el = this.panelEls[panel.id];
+                const text = piece[panel.id];
+                const show = this.open[panel.id] && !!text.trim();
+                el.toggleAttribute("hidden", !show);
+                if (show) {
+                    yield this.fill(el, text, token);
+                }
+                else {
+                    this.dropPart(el);
+                    el.empty();
+                }
+                if (token !== this.paintToken || this.dead)
+                    return;
+            }
+        });
+    }
+    syncButtons(doc, piece) {
+        const hBtn = this.buttons.get("h");
+        const vBtn = this.buttons.get("v");
+        const baseBtn = this.buttons.get("base");
+        hBtn.disabled = doc.horizontal.length === 0;
+        vBtn.disabled = doc.vertical.length === 0;
+        hBtn.textContent = axisText("横向", this.axis === "h", this.index, doc.horizontal.length);
+        vBtn.textContent = axisText("纵向", this.axis === "v", this.index, doc.vertical.length);
+        hBtn.classList.toggle("is-on", this.axis === "h");
+        vBtn.classList.toggle("is-on", this.axis === "v");
+        baseBtn.toggleAttribute("hidden", this.axis === "base");
+        for (const panel of PANELS) {
+            const btn = this.buttons.get(panel.id);
+            const has = !!piece[panel.id].trim();
+            btn.disabled = !has;
+            btn.classList.toggle("is-on", has && this.open[panel.id]);
+            btn.setAttribute("aria-expanded", has && this.open[panel.id] ? "true" : "false");
+        }
+    }
+    dropPart(el) {
+        const prev = this.parts.get(el);
+        if (!prev)
+            return;
+        this.parts.delete(el);
+        prev.unload();
+    }
+    fill(el, markdown, token) {
+        return __awaiter(this, void 0, void 0, function* () {
+            const holder = document.createElement("div");
+            const part = new ObsidianApi.Component();
+            this.addChild(part);
+            yield ObsidianApi.MarkdownRenderer.renderMarkdown(markdown, holder, this.sourcePath, part);
+            if (token !== this.paintToken || this.dead) {
+                part.unload();
+                return;
+            }
+            this.dropPart(el);
+            this.parts.set(el, part);
+            el.replaceChildren(...Array.from(holder.childNodes));
+        });
+    }
+}
+function axisText(name, active, index, total) {
+    if (!total || !active)
+        return name;
+    return `${name} ${index + 1}/${total}`;
+}
+function registerExamCards(plugin) {
+    plugin.registerMarkdownCodeBlockProcessor("exam", (source, el, ctx) => {
+        ctx.addChild(new ExamCardView(el, plugin.app, source, ctx.sourcePath));
+    });
+}
+
 const refreshHtmlStyleEffect = state.StateEffect.define();
 const FONT_RE = /<font\b([^>]*)>([\s\S]*?)<\/font>/gi;
 const SPAN_RE = /<span\b([^>]*)>([\s\S]*?)<\/span>/gi;
@@ -11340,6 +11648,7 @@ class FormatHotkeysPlugin extends ObsidianApi.Plugin {
             });
             installAnnotationHover(this);
             registerAnnoCalloutProcessor(this);
+            registerExamCards(this);
             this.applyTyporaMode();
             this.applyTableStable();
             this.setupTableStripeRefresh();

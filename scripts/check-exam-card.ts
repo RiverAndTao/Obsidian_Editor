@@ -1,0 +1,90 @@
+import { examFilePath, isInlineExam, maskStem, parseExam } from "../src/exam-parse";
+
+function assert(cond: boolean, message: string): void {
+    if (!cond) throw new Error(message);
+}
+
+const sample = `
+@stem
+题干
+- [x] A. 一
+- [ ] B. 二
+
+@answer
+A
+
+@analysis
+因为 A。
+
+@book
+见图
+
+@h 换成另一种问法
+@stem
+横向题干
+
+@answer
+B
+
+@analysis
+横向解析
+
+@book
+横向课本
+
+@h 再换条件
+@stem
+第二道横向
+
+@answer
+C
+
+@v 加深
+@stem
+纵向题干
+
+@answer
+见推导
+
+@analysis
+纵向解析
+
+@book
+纵向课本
+`;
+
+const doc = parseExam(sample);
+assert(doc.base.stem.startsWith("题干"), "原题题干");
+assert(doc.base.answer === "A", "原题答案");
+assert(doc.base.analysis === "因为 A。", "原题解析");
+assert(doc.base.book === "见图", "原题课本");
+assert(doc.horizontal.length === 2, "两道横向");
+assert(doc.horizontal[0].label === "换成另一种问法", "横向标题");
+assert(doc.horizontal[0].answer === "B", "横向答案");
+assert(doc.horizontal[1].stem === "第二道横向", "第二道横向题干");
+assert(doc.vertical.length === 1 && doc.vertical[0].label === "加深", "一道纵向");
+assert(doc.vertical[0].book === "纵向课本", "纵向课本");
+assert(maskStem(doc.base.stem).includes("[ ] A.") && !maskStem(doc.base.stem).includes("[x]"), "题干去掉勾选");
+assert(!isInlineExam("q01\n"), "题号不是内嵌题");
+assert(isInlineExam(sample), "带标记的是内嵌题");
+
+const path = examFilePath("计算机自考/数据结构与算法 13003/真题/13003_2024_10.md", "q01");
+assert(
+    path === "计算机自考/数据结构与算法 13003/真题/.13003_2024_10/q01.md",
+    `隐藏路径不对：${path}`
+);
+assert(examFilePath("真题/a.md", "file: q02.md") === "真题/.a/q02.md", "file: 前缀");
+
+let threw = false;
+try {
+    examFilePath("真题/a.md", "../secret");
+} catch {
+    threw = true;
+}
+assert(threw, "拒绝跳出目录");
+
+const emptyH = parseExam("@stem\n只有原题\n@answer\n1\n@h\n@answer\n2\n");
+assert(emptyH.horizontal.length === 1 && emptyH.horizontal[0].stem === "", "允许先写标记再补题干");
+assert(emptyH.horizontal[0].answer === "2", "空标题的横向仍收下答案");
+
+console.log("exam-card ok");

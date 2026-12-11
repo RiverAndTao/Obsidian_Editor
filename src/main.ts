@@ -60,6 +60,7 @@ import {
     removeAnnotationAtCursor,
 } from "./annotation";
 import { registerAnnoCalloutProcessor } from "./annotation-callout";
+import { registerExamCards } from "./exam-card";
 import { createHtmlStyleExtension, refreshHtmlStyleDecorations } from "./typora-html-style";
 import {
     attachTableStripeObserver,
@@ -400,6 +401,7 @@ export default class FormatHotkeysPlugin extends Plugin {
 
         installAnnotationHover(this);
         registerAnnoCalloutProcessor(this);
+        registerExamCards(this);
         this.applyTyporaMode();
         this.applyTableStable();
         this.setupTableStripeRefresh();
