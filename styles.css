@@ -2202,22 +2202,23 @@ body.typora-mode-active .markdown-source-view.mod-cm6 .cm-active.fh-term-body {
     font: inherit;
     font-size: 0.92em;
     line-height: 1.45;
-    padding: 0.08em 0.45em 0.12em;
-    border: none;
-    border-bottom: 1px solid transparent;
-    border-radius: 0;
-    background: transparent;
+    padding: 0.12em 0.62em 0.16em;
+    border: 1px solid var(--background-modifier-border);
+    border-radius: 6px;
+    background: var(--background-primary);
     color: var(--text-muted);
     cursor: pointer;
 }
 
 .fh-exam-bar button:hover:not(:disabled) {
     color: var(--text-normal);
+    background: var(--background-modifier-hover);
 }
 
 .fh-exam-bar button.is-on {
     color: var(--text-normal);
-    border-bottom-color: var(--text-normal);
+    border-color: var(--text-muted);
+    background: var(--background-modifier-hover);
 }
 
 .fh-exam-bar button:disabled {

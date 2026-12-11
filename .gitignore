@@ -1,4 +1,5 @@
 node_modules/
+.tmp-exam-check/
 .DS_Store
 Thumbs.db
 *.log
