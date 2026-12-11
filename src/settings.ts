@@ -11,6 +11,7 @@ export type ToolbarButtonId =
     | "block-math-to-inline-join"
     | "normalize-punctuation"
     | "typora-mode"
+    | "exam-practice"
     | "typora-config"
     | "callout"
     | "remove-callout"
@@ -27,6 +28,7 @@ export type ToolbarButtonId =
 /** 全部可配置到工具栏的按钮（不含已改快捷键的「、」） */
 export const ALL_TOOLBAR_BUTTONS: ToolbarButtonId[] = [
     "typora-mode",
+    "exam-practice",
     "typora-config",
     "code-language",
     "callout",
@@ -53,6 +55,8 @@ export interface FormatHotkeysSettings {
     /** 工具栏布局版本：升级时用于一次性迁移精简默认按钮 */
     toolbarLayoutVersion: number;
     typoraMode: boolean;
+    /** 真题笔记一次只显示一道题，并用上一题 / 下一题切换 */
+    examPracticeMode: boolean;
     typora: TyporaStyleSettings;
     /** 是否恢复上次编辑位置（切换文件 / 关闭重开后恢复光标/滚动/选区） */
     restoreEditorPosition: boolean;
@@ -63,7 +67,7 @@ export interface FormatHotkeysSettings {
 }
 
 /** 当前布局版本：有快捷键的按钮移出工具栏，默认只保留常用项 */
-export const TOOLBAR_LAYOUT_VERSION = 5;
+export const TOOLBAR_LAYOUT_VERSION = 6;
 
 export const DEFAULT_SETTINGS: FormatHotkeysSettings = {
     defaultCodeLanguage: "",
@@ -71,6 +75,7 @@ export const DEFAULT_SETTINGS: FormatHotkeysSettings = {
     // 默认精简：模式 / 配置 / 语言 / 提示 / 常用样式与转换；其余进「更多」
     toolbarButtonOrder: [
         "typora-mode",
+        "exam-practice",
         "typora-config",
         "code-language",
         "callout",
@@ -83,6 +88,7 @@ export const DEFAULT_SETTINGS: FormatHotkeysSettings = {
     ],
     toolbarLayoutVersion: TOOLBAR_LAYOUT_VERSION,
     typoraMode: false,
+    examPracticeMode: false,
     typora: cloneTyporaStyle(DEFAULT_TYPORA_STYLE),
     restoreEditorPosition: true,
     tableWidthStable: true,
@@ -96,6 +102,7 @@ export const TOOLBAR_BUTTON_LABELS: Record<ToolbarButtonId, string> = {
     "block-math-to-inline-join": "公式转行内换行",
     "normalize-punctuation": "符号格式化",
     "typora-mode": "Typora 模式",
+    "exam-practice": "做题模式",
     "typora-config": "Typora配置",
     bold: "加粗",
     "flatten-to-bold": "变化改加粗",

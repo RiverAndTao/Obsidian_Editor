@@ -1,10 +1,12 @@
-import { Component, MarkdownRenderer, MarkdownRenderChild, Plugin, type MarkdownPostProcessorContext } from "obsidian";
+import { Component, MarkdownRenderer, MarkdownRenderChild, Notice, Plugin, TFile, type MarkdownPostProcessorContext } from "obsidian";
 import {
     examFilePath,
     isInlineExam,
     maskStem,
     parseExam,
+    serializeExam,
     type ExamDoc,
+    type ExamField,
     type ExamPiece,
 } from "./exam-parse";
 
@@ -17,7 +19,14 @@ const PANELS: { id: Panel; text: string }[] = [
     { id: "book", text: "课本" },
 ];
 
-class ExamCardView extends MarkdownRenderChild {
+const EDIT_FIELDS: { id: ExamField; text: string }[] = [
+    { id: "stem", text: "题目" },
+    { id: "answer", text: "答案" },
+    { id: "analysis", text: "解析" },
+    { id: "book", text: "课本" },
+];
+
+export class ExamCardView extends MarkdownRenderChild {
     private doc: ExamDoc | null = null;
     private axis: Axis = "base";
     private index = 0;
@@ -30,6 +39,11 @@ class ExamCardView extends MarkdownRenderChild {
     private stemEl!: HTMLElement;
     private panelEls!: Record<Panel, HTMLElement>;
     private buttons = new Map<string, HTMLButtonElement>();
+    private editing = false;
+    private saving = false;
+    private storePath: string | null = null;
+    private editHost!: HTMLElement;
+    private areas = new Map<ExamField, HTMLTextAreaElement>();
 
     constructor(
         containerEl: HTMLElement,
@@ -51,6 +65,9 @@ class ExamCardView extends MarkdownRenderChild {
     private async mount(): Promise<void> {
         this.root = this.containerEl.createDiv({ cls: "fh-exam" });
         try {
+            if (!isInlineExam(this.source)) this.storePath = examFilePath(this.sourcePath, this.source);
+            window.addEventListener("fh-exam-saved", this.onExamSaved);
+            this.register(() => window.removeEventListener("fh-exam-saved", this.onExamSaved));
             const text = await this.loadText();
             if (this.dead) return;
             this.doc = parseExam(text);
@@ -81,18 +98,29 @@ class ExamCardView extends MarkdownRenderChild {
     }
 
     private build(): void {
+        this.root.addEventListener("pointerdown", (ev) => ev.stopPropagation());
+        this.root.addEventListener("mousedown", (ev) => ev.stopPropagation());
+        this.root.addEventListener("keydown", (ev) => ev.stopPropagation());
         const bar = this.root.createDiv({ cls: "fh-exam-bar" });
-        bar.addEventListener("pointerdown", (ev) => ev.stopPropagation());
-        bar.addEventListener("mousedown", (ev) => ev.stopPropagation());
         bar.addEventListener("click", (ev) => {
             const btn = (ev.target as HTMLElement).closest("button");
             if (!(btn instanceof HTMLButtonElement) || btn.disabled) return;
             ev.preventDefault();
             ev.stopPropagation();
             const act = btn.dataset.act;
+            if (this.editing && (act === "answer" || act === "analysis" || act === "book")) return;
             if (act === "answer" || act === "analysis" || act === "book") {
                 this.open[act] = !this.open[act];
                 void this.paint();
+                return;
+            }
+            if (act === "edit") {
+                if (this.editing) void this.saveEdit();
+                else this.startEdit();
+                return;
+            }
+            if (act === "cancel") {
+                void this.cancelEdit();
                 return;
             }
             if (act === "h") this.step("h");
@@ -119,6 +147,15 @@ class ExamCardView extends MarkdownRenderChild {
                 attr: { type: "button", "data-act": panel.id, "data-kind": "reveal" },
             }));
         }
+        bar.createSpan({ cls: "fh-exam-sep" });
+        this.buttons.set("edit", bar.createEl("button", {
+            text: "编辑",
+            attr: { type: "button", "data-act": "edit", "data-kind": "tool", title: "改题目、答案、解析和课本，并写回隐藏文件" },
+        }));
+        this.buttons.set("cancel", bar.createEl("button", {
+            text: "取消",
+            attr: { type: "button", "data-act": "cancel", "data-kind": "tool", hidden: "hidden" },
+        }));
 
         this.tagEl = this.root.createDiv({ cls: "fh-exam-tag" });
         this.stemEl = this.root.createDiv({ cls: "fh-exam-stem" });
@@ -127,11 +164,14 @@ class ExamCardView extends MarkdownRenderChild {
             analysis: this.root.createDiv({ cls: "fh-exam-panel", attr: { "data-panel": "analysis" } }),
             book: this.root.createDiv({ cls: "fh-exam-panel", attr: { "data-panel": "book" } }),
         };
+        this.editHost = this.root.createDiv({ cls: "fh-exam-editor" });
+        this.editHost.hidden = true;
     }
 
     private step(act: Axis): void {
         const doc = this.doc;
-        if (!doc) return;
+        if (!doc || this.saving) return;
+        if (this.editing) this.captureEdit();
         if (act === "base") {
             this.axis = "base";
             this.index = 0;
@@ -158,6 +198,11 @@ class ExamCardView extends MarkdownRenderChild {
             this.index = 0;
         }
         this.open = { answer: false, analysis: false, book: false };
+        if (this.editing) {
+            this.fillEditors();
+            this.syncButtons(doc, this.current());
+            return;
+        }
         void this.paint();
     }
 
@@ -170,9 +215,11 @@ class ExamCardView extends MarkdownRenderChild {
 
     private async paint(): Promise<void> {
         const doc = this.doc;
-        if (!doc || this.dead) return;
+        if (!doc || this.dead || this.editing) return;
         const token = ++this.paintToken;
         const piece = this.current();
+        this.stemEl.hidden = false;
+        this.editHost.hidden = true;
         this.syncButtons(doc, piece);
         const total = this.axis === "h" ? doc.horizontal.length : this.axis === "v" ? doc.vertical.length : 0;
         const tag = this.axis === "base"
@@ -214,10 +261,142 @@ class ExamCardView extends MarkdownRenderChild {
         for (const panel of PANELS) {
             const btn = this.buttons.get(panel.id)!;
             const has = !!piece[panel.id].trim();
-            btn.disabled = !has;
-            btn.classList.toggle("is-on", has && this.open[panel.id]);
-            btn.setAttribute("aria-expanded", has && this.open[panel.id] ? "true" : "false");
+            btn.disabled = this.editing || !has;
+            btn.classList.toggle("is-on", !this.editing && has && this.open[panel.id]);
+            btn.setAttribute("aria-expanded", !this.editing && has && this.open[panel.id] ? "true" : "false");
         }
+        const editBtn = this.buttons.get("edit")!;
+        const cancelBtn = this.buttons.get("cancel")!;
+        editBtn.textContent = this.saving ? "保存中" : this.editing ? "保存" : "编辑";
+        editBtn.disabled = this.saving;
+        editBtn.classList.toggle("is-on", this.editing);
+        cancelBtn.hidden = !this.editing || this.saving;
+        hBtn.disabled = doc.horizontal.length === 0 || this.saving;
+        vBtn.disabled = doc.vertical.length === 0 || this.saving;
+        baseBtn.disabled = this.saving;
+    }
+
+    private startEdit(): void {
+        if (!this.doc || this.saving) return;
+        this.editing = true;
+        this.stemEl.hidden = true;
+        for (const panel of PANELS) this.panelEls[panel.id].hidden = true;
+        this.editHost.hidden = false;
+        this.fillEditors();
+        this.syncButtons(this.doc, this.current());
+        this.areas.get("stem")?.focus();
+    }
+
+    private fillEditors(): void {
+        const piece = this.current();
+        this.editHost.empty();
+        this.areas.clear();
+        for (const field of EDIT_FIELDS) {
+            const label = this.editHost.createEl("label", { text: field.text });
+            const area = this.editHost.createEl("textarea", {
+                attr: { "data-field": field.id, rows: field.id === "stem" ? "10" : "5" },
+            });
+            area.value = piece[field.id];
+            label.appendChild(area);
+            this.areas.set(field.id, area);
+        }
+    }
+
+    private captureEdit(): void {
+        const piece = this.current();
+        for (const field of EDIT_FIELDS) {
+            const area = this.areas.get(field.id);
+            if (area) piece[field.id] = area.value.replace(/\s+$/, "");
+        }
+    }
+
+    private async cancelEdit(): Promise<void> {
+        if (!this.storePath && isInlineExam(this.source)) {
+            this.doc = parseExam(this.source);
+        } else if (this.storePath) {
+            try {
+                this.doc = parseExam(await this.readStore());
+            } catch (err) {
+                new Notice(err instanceof Error ? err.message : "题目没有重新读出来");
+                return;
+            }
+        }
+        this.editing = false;
+        this.editHost.hidden = true;
+        this.editHost.empty();
+        this.areas.clear();
+        await this.paint();
+    }
+
+    /** 换题或退出做题模式前，把正在编辑的内容写回去。失败时留在编辑状态。 */
+    async prepareToLeave(): Promise<boolean> {
+        if (!this.editing) return true;
+        await this.saveEdit();
+        return !this.editing;
+    }
+
+    private async saveEdit(): Promise<void> {
+        const doc = this.doc;
+        if (!doc || this.saving) return;
+        this.captureEdit();
+        this.saving = true;
+        this.syncButtons(doc, this.current());
+        try {
+            const text = serializeExam(doc);
+            if (this.storePath) await this.writeStore(text);
+            else await this.writeInline(text);
+            this.editing = false;
+            this.editHost.hidden = true;
+            this.editHost.empty();
+            this.areas.clear();
+        } catch (err) {
+            new Notice(err instanceof Error ? err.message : "没有写回去");
+        } finally {
+            this.saving = false;
+        }
+        await this.paint();
+    }
+
+    private async readStore(): Promise<string> {
+        const path = this.storePath;
+        if (!path) throw new Error("这道题没有单独的文件");
+        const file = this.app.vault.getAbstractFileByPath(path);
+        if (file instanceof TFile) return this.app.vault.read(file);
+        if (!(await this.app.vault.adapter.exists(path))) throw new Error(`找不到 ${path}`);
+        return this.app.vault.adapter.read(path);
+    }
+
+    private async writeStore(text: string): Promise<void> {
+        const path = this.storePath;
+        if (!path) throw new Error("这道题没有单独的文件");
+        const file = this.app.vault.getAbstractFileByPath(path);
+        if (file instanceof TFile) await this.app.vault.modify(file, text);
+        else await this.app.vault.adapter.write(path, text);
+        window.dispatchEvent(new CustomEvent("fh-exam-saved", { detail: path }));
+    }
+
+    private onExamSaved = (ev: Event): void => {
+        const detail = (ev as CustomEvent<string>).detail;
+        if (detail !== this.storePath || this.editing || this.saving || this.dead) return;
+        void this.reloadFromDisk();
+    };
+
+    private async reloadFromDisk(): Promise<void> {
+        if (!this.storePath || this.editing || this.saving || this.dead) return;
+        this.doc = parseExam(await this.readStore());
+        await this.paint();
+    }
+
+    private async writeInline(text: string): Promise<void> {
+        const file = this.app.vault.getAbstractFileByPath(this.sourcePath);
+        if (!(file instanceof TFile)) throw new Error("找不到这道题所在的笔记");
+        const note = await this.app.vault.read(file);
+        const body = this.source.replace(/\s+$/, "");
+        const pattern = new RegExp("```exam\\r?\\n" + escapeRegExp(body) + "\\r?\\n```");
+        if (!pattern.test(note)) throw new Error("笔记里的题目代码块已经变了，没有写回去");
+        const next = text.replace(/\s+$/, "");
+        await this.app.vault.modify(file, note.replace(pattern, "```exam\n" + next + "\n```"));
+        this.source = next;
     }
 
     private dropPart(el: HTMLElement): void {
@@ -240,6 +419,10 @@ class ExamCardView extends MarkdownRenderChild {
         this.parts.set(el, part);
         el.replaceChildren(...Array.from(holder.childNodes));
     }
+}
+
+function escapeRegExp(text: string): string {
+    return text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
 export function registerExamCards(plugin: Plugin): void {

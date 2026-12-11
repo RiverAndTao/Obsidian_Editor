@@ -61,6 +61,7 @@ import {
 } from "./annotation";
 import { registerAnnoCalloutProcessor } from "./annotation-callout";
 import { registerExamCards } from "./exam-card";
+import { ExamPracticeController } from "./exam-practice";
 import { createHtmlStyleExtension, refreshHtmlStyleDecorations } from "./typora-html-style";
 import {
     attachTableStripeObserver,
@@ -103,6 +104,7 @@ function nodeRequire(): ((id: string) => unknown) | null {
 export default class FormatHotkeysPlugin extends Plugin {
     settings: FormatHotkeysSettings = DEFAULT_SETTINGS;
     private toolbarManager!: EditorToolbarManager;
+    examPractice!: ExamPracticeController;
     private tableStripeObserver?: MutationObserver;
     private outlineMarkdownObserver?: MutationObserver;
 
@@ -329,6 +331,14 @@ export default class FormatHotkeysPlugin extends Plugin {
             callback: () => new TyporaConfigModal(this.app, this).open(),
         });
 
+        this.addCommand({
+            id: "toggle-exam-practice",
+            name: "切换做题模式",
+            callback: () => {
+                void this.toggleExamPractice();
+            },
+        });
+
         installExtendSelection(this);
 
         this.addSettingTab(new FormatHotkeysSettingTab(this.app, this));
@@ -402,6 +412,8 @@ export default class FormatHotkeysPlugin extends Plugin {
         installAnnotationHover(this);
         registerAnnoCalloutProcessor(this);
         registerExamCards(this);
+        this.examPractice = new ExamPracticeController(this);
+        this.addChild(this.examPractice);
         this.applyTyporaMode();
         this.applyTableStable();
         this.setupTableStripeRefresh();
@@ -427,6 +439,21 @@ export default class FormatHotkeysPlugin extends Plugin {
         refreshTableStripes(this.app);
         this.outlineMarkdownObserver?.disconnect();
         restoreOutlineMarkdown();
+    }
+
+    async toggleExamPractice(): Promise<void> {
+        this.settings.examPracticeMode = !this.settings.examPracticeMode;
+        await this.saveSettings();
+        this.toolbarManager.refresh();
+        this.examPractice.sync();
+    }
+
+    /** 退出做题模式时如果题目没写回去，把开关拨回来。 */
+    async ensureExamPracticeOn(): Promise<void> {
+        if (this.settings.examPracticeMode) return;
+        this.settings.examPracticeMode = true;
+        await this.saveSettings();
+        this.toolbarManager.refresh();
     }
 
     /**
@@ -923,6 +950,11 @@ export default class FormatHotkeysPlugin extends Plugin {
                     if (!this.settings.toolbarButtonOrder.includes(id)) {
                         this.settings.toolbarButtonOrder.push(id);
                     }
+                }
+                if (!this.settings.toolbarButtonOrder.includes("exam-practice")) {
+                    const order = this.settings.toolbarButtonOrder;
+                    const at = order.indexOf("typora-mode");
+                    order.splice(at >= 0 ? at + 1 : 0, 0, "exam-practice");
                 }
             }
         }

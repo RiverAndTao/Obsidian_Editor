@@ -1,4 +1,4 @@
-import { examFilePath, isInlineExam, maskStem, parseExam } from "../src/exam-parse";
+import { examFilePath, isInlineExam, listExamSlots, maskStem, parseExam, serializeExam } from "../src/exam-parse";
 
 function assert(cond: boolean, message: string): void {
     if (!cond) throw new Error(message);
@@ -86,5 +86,18 @@ assert(threw, "拒绝跳出目录");
 const emptyH = parseExam("@stem\n只有原题\n@answer\n1\n@h\n@answer\n2\n");
 assert(emptyH.horizontal.length === 1 && emptyH.horizontal[0].stem === "", "允许先写标记再补题干");
 assert(emptyH.horizontal[0].answer === "2", "空标题的横向仍收下答案");
+
+const saved = serializeExam(doc);
+const again = parseExam(saved);
+assert(again.base.answer === "A" && again.base.book === "见图", "写回后原题还在");
+assert(again.horizontal.length === 2 && again.horizontal[0].label === "换成另一种问法", "写回后横向标题还在");
+assert(again.horizontal[1].answer === "C", "写回后第二道横向答案还在");
+assert(again.vertical.length === 1 && again.vertical[0].stem === "纵向题干", "写回后纵向题干还在");
+assert(serializeExam(parseExam(saved)) === saved, "再写一次不变");
+
+const slots = listExamSlots(`# 卷一\n\n## 1. 第一题\n\n\`\`\`exam\nq01\n\`\`\`\n\n# 卷二\n\n## 2. 第二题\n\n\`\`\`exam\nq02\n\`\`\`\n`);
+assert(slots.length === 2, "两道题");
+assert(slots[0].spec === "q01" && slots[0].title === "1. 第一题" && slots[0].section === "卷一", "第一题的标题和大题");
+assert(slots[1].section === "卷二" && slots[1].spec === "q02", "第二题换了大题");
 
 console.log("exam-card ok");

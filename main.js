@@ -3434,6 +3434,7 @@ class TyporaSettingsPanel {
 /** 全部可配置到工具栏的按钮（不含已改快捷键的「、」） */
 const ALL_TOOLBAR_BUTTONS = [
     "typora-mode",
+    "exam-practice",
     "typora-config",
     "code-language",
     "callout",
@@ -3453,13 +3454,14 @@ const ALL_TOOLBAR_BUTTONS = [
     "to-fraction",
 ];
 /** 当前布局版本：有快捷键的按钮移出工具栏，默认只保留常用项 */
-const TOOLBAR_LAYOUT_VERSION = 5;
+const TOOLBAR_LAYOUT_VERSION = 6;
 const DEFAULT_SETTINGS = {
     defaultCodeLanguage: "",
     codeLanguages: ["java", "python", "javascript", "typescript", "bash", "sql", "jsp", ""],
     // 默认精简：模式 / 配置 / 语言 / 提示 / 常用样式与转换；其余进「更多」
     toolbarButtonOrder: [
         "typora-mode",
+        "exam-practice",
         "typora-config",
         "code-language",
         "callout",
@@ -3472,6 +3474,7 @@ const DEFAULT_SETTINGS = {
     ],
     toolbarLayoutVersion: TOOLBAR_LAYOUT_VERSION,
     typoraMode: false,
+    examPracticeMode: false,
     typora: cloneTyporaStyle(DEFAULT_TYPORA_STYLE),
     restoreEditorPosition: true,
     tableWidthStable: true,
@@ -3484,6 +3487,7 @@ const TOOLBAR_BUTTON_LABELS = {
     "block-math-to-inline-join": "公式转行内换行",
     "normalize-punctuation": "符号格式化",
     "typora-mode": "Typora 模式",
+    "exam-practice": "做题模式",
     "typora-config": "Typora配置",
     bold: "加粗",
     "flatten-to-bold": "变化改加粗",
@@ -7342,6 +7346,9 @@ class EditorToolbarManager {
             case "typora-mode":
                 this.addTyporaModeButton();
                 return;
+            case "exam-practice":
+                this.addExamPracticeButton();
+                return;
             case "typora-config":
                 this.addTyporaConfigButton();
                 return;
@@ -7366,6 +7373,9 @@ class EditorToolbarManager {
         switch (buttonId) {
             case "typora-mode":
                 void this.toggleTyporaMode();
+                return;
+            case "exam-practice":
+                void this.plugin.toggleExamPractice();
                 return;
             case "typora-config":
                 new TyporaConfigModal(this.plugin.app, this.plugin).open();
@@ -7411,6 +7421,21 @@ class EditorToolbarManager {
         this.plugin.registerDomEvent(btn, "click", (e) => __awaiter(this, void 0, void 0, function* () {
             e.preventDefault();
             yield this.toggleTyporaMode();
+        }));
+    }
+    addExamPracticeButton() {
+        if (!this.toolbarEl)
+            return;
+        const isActive = this.plugin.settings.examPracticeMode;
+        const btn = this.toolbarEl.createEl("button", {
+            cls: `format-hotkeys-toolbar-btn format-hotkeys-exam-practice-btn${isActive ? " exam-practice-active" : ""}`,
+            text: isActive ? "✓ 做题模式" : "做题模式",
+        });
+        btn.setAttr("aria-label", isActive ? "关闭做题模式" : "开启做题模式，一次只看一道题");
+        this.plugin.registerDomEvent(btn, "mousedown", (e) => e.preventDefault());
+        this.plugin.registerDomEvent(btn, "click", (e) => __awaiter(this, void 0, void 0, function* () {
+            e.preventDefault();
+            yield this.plugin.toggleExamPractice();
         }));
     }
     addTyporaConfigButton() {
@@ -9765,6 +9790,62 @@ function parseExam(source) {
 function isInlineExam(source) {
     return /^@(stem|answer|analysis|book|h|v)(?:\s|$)/m.test(source);
 }
+function cleanField(text) {
+    return text.replace(/^\n+/, "").replace(/\s+$/, "");
+}
+function writePiece(lines, piece, marker) {
+    if (marker !== undefined)
+        lines.push(marker);
+    const fields = ["stem", "answer", "analysis", "book"];
+    for (const field of fields) {
+        const text = cleanField(piece[field]);
+        if (!text)
+            continue;
+        lines.push("@" + field);
+        lines.push(text);
+        lines.push("");
+    }
+}
+/** 把内存里的题目写回 @stem / @answer / @analysis / @book 文本。 */
+function serializeExam(doc) {
+    const lines = [];
+    writePiece(lines, doc.base);
+    for (const piece of doc.horizontal) {
+        writePiece(lines, piece, piece.label ? `@h ${piece.label}` : "@h");
+    }
+    for (const piece of doc.vertical) {
+        writePiece(lines, piece, piece.label ? `@v ${piece.label}` : "@v");
+    }
+    return lines.join("\n").replace(/\n+$/, "") + "\n";
+}
+/** 从一份真题笔记里按出现顺序取出每道 ```exam 题。 */
+function listExamSlots(markdown) {
+    const lines = markdown.split(/\r?\n/);
+    let section = "";
+    let title = "";
+    const slots = [];
+    for (let i = 0; i < lines.length; i++) {
+        const line = lines[i];
+        if (/^#\s+/.test(line) && !/^##\s+/.test(line)) {
+            section = line.replace(/^#\s+/, "").trim();
+        }
+        else if (/^##\s+/.test(line)) {
+            title = line.replace(/^##\s+/, "").trim();
+        }
+        if (line.trim() !== "```exam")
+            continue;
+        const body = [];
+        i += 1;
+        while (i < lines.length && lines[i].trim() !== "```") {
+            body.push(lines[i]);
+            i += 1;
+        }
+        const spec = body.join("\n").trim();
+        if (spec)
+            slots.push({ spec, title, section });
+    }
+    return slots;
+}
 /** 代码块里只写题号时，到当前笔记旁边的隐藏目录里取题。 */
 function examFilePath(sourcePath, spec) {
     const name = spec.trim().replace(/^file:\s*/i, "").replace(/\\/g, "/");
@@ -9787,6 +9868,12 @@ const PANELS = [
     { id: "analysis", text: "解析" },
     { id: "book", text: "课本" },
 ];
+const EDIT_FIELDS = [
+    { id: "stem", text: "题目" },
+    { id: "answer", text: "答案" },
+    { id: "analysis", text: "解析" },
+    { id: "book", text: "课本" },
+];
 class ExamCardView extends ObsidianApi.MarkdownRenderChild {
     constructor(containerEl, app, source, sourcePath) {
         super(containerEl);
@@ -9801,6 +9888,16 @@ class ExamCardView extends ObsidianApi.MarkdownRenderChild {
         this.paintToken = 0;
         this.parts = new Map();
         this.buttons = new Map();
+        this.editing = false;
+        this.saving = false;
+        this.storePath = null;
+        this.areas = new Map();
+        this.onExamSaved = (ev) => {
+            const detail = ev.detail;
+            if (detail !== this.storePath || this.editing || this.saving || this.dead)
+                return;
+            void this.reloadFromDisk();
+        };
     }
     onload() {
         void this.mount();
@@ -9812,6 +9909,10 @@ class ExamCardView extends ObsidianApi.MarkdownRenderChild {
         return __awaiter(this, void 0, void 0, function* () {
             this.root = this.containerEl.createDiv({ cls: "fh-exam" });
             try {
+                if (!isInlineExam(this.source))
+                    this.storePath = examFilePath(this.sourcePath, this.source);
+                window.addEventListener("fh-exam-saved", this.onExamSaved);
+                this.register(() => window.removeEventListener("fh-exam-saved", this.onExamSaved));
                 const text = yield this.loadText();
                 if (this.dead)
                     return;
@@ -9845,9 +9946,10 @@ class ExamCardView extends ObsidianApi.MarkdownRenderChild {
         this.root.createEl("p", { cls: "fh-exam-error", text: message });
     }
     build() {
+        this.root.addEventListener("pointerdown", (ev) => ev.stopPropagation());
+        this.root.addEventListener("mousedown", (ev) => ev.stopPropagation());
+        this.root.addEventListener("keydown", (ev) => ev.stopPropagation());
         const bar = this.root.createDiv({ cls: "fh-exam-bar" });
-        bar.addEventListener("pointerdown", (ev) => ev.stopPropagation());
-        bar.addEventListener("mousedown", (ev) => ev.stopPropagation());
         bar.addEventListener("click", (ev) => {
             const btn = ev.target.closest("button");
             if (!(btn instanceof HTMLButtonElement) || btn.disabled)
@@ -9855,9 +9957,22 @@ class ExamCardView extends ObsidianApi.MarkdownRenderChild {
             ev.preventDefault();
             ev.stopPropagation();
             const act = btn.dataset.act;
+            if (this.editing && (act === "answer" || act === "analysis" || act === "book"))
+                return;
             if (act === "answer" || act === "analysis" || act === "book") {
                 this.open[act] = !this.open[act];
                 void this.paint();
+                return;
+            }
+            if (act === "edit") {
+                if (this.editing)
+                    void this.saveEdit();
+                else
+                    this.startEdit();
+                return;
+            }
+            if (act === "cancel") {
+                void this.cancelEdit();
                 return;
             }
             if (act === "h")
@@ -9886,6 +10001,15 @@ class ExamCardView extends ObsidianApi.MarkdownRenderChild {
                 attr: { type: "button", "data-act": panel.id, "data-kind": "reveal" },
             }));
         }
+        bar.createSpan({ cls: "fh-exam-sep" });
+        this.buttons.set("edit", bar.createEl("button", {
+            text: "编辑",
+            attr: { type: "button", "data-act": "edit", "data-kind": "tool", title: "改题目、答案、解析和课本，并写回隐藏文件" },
+        }));
+        this.buttons.set("cancel", bar.createEl("button", {
+            text: "取消",
+            attr: { type: "button", "data-act": "cancel", "data-kind": "tool", hidden: "hidden" },
+        }));
         this.tagEl = this.root.createDiv({ cls: "fh-exam-tag" });
         this.stemEl = this.root.createDiv({ cls: "fh-exam-stem" });
         this.panelEls = {
@@ -9893,11 +10017,15 @@ class ExamCardView extends ObsidianApi.MarkdownRenderChild {
             analysis: this.root.createDiv({ cls: "fh-exam-panel", attr: { "data-panel": "analysis" } }),
             book: this.root.createDiv({ cls: "fh-exam-panel", attr: { "data-panel": "book" } }),
         };
+        this.editHost = this.root.createDiv({ cls: "fh-exam-editor" });
+        this.editHost.hidden = true;
     }
     step(act) {
         const doc = this.doc;
-        if (!doc)
+        if (!doc || this.saving)
             return;
+        if (this.editing)
+            this.captureEdit();
         if (act === "base") {
             this.axis = "base";
             this.index = 0;
@@ -9932,6 +10060,11 @@ class ExamCardView extends ObsidianApi.MarkdownRenderChild {
             this.index = 0;
         }
         this.open = { answer: false, analysis: false, book: false };
+        if (this.editing) {
+            this.fillEditors();
+            this.syncButtons(doc, this.current());
+            return;
+        }
         void this.paint();
     }
     current() {
@@ -9945,10 +10078,12 @@ class ExamCardView extends ObsidianApi.MarkdownRenderChild {
     paint() {
         return __awaiter(this, void 0, void 0, function* () {
             const doc = this.doc;
-            if (!doc || this.dead)
+            if (!doc || this.dead || this.editing)
                 return;
             const token = ++this.paintToken;
             const piece = this.current();
+            this.stemEl.hidden = false;
+            this.editHost.hidden = true;
             this.syncButtons(doc, piece);
             const total = this.axis === "h" ? doc.horizontal.length : this.axis === "v" ? doc.vertical.length : 0;
             const tag = this.axis === "base"
@@ -9993,10 +10128,161 @@ class ExamCardView extends ObsidianApi.MarkdownRenderChild {
         for (const panel of PANELS) {
             const btn = this.buttons.get(panel.id);
             const has = !!piece[panel.id].trim();
-            btn.disabled = !has;
-            btn.classList.toggle("is-on", has && this.open[panel.id]);
-            btn.setAttribute("aria-expanded", has && this.open[panel.id] ? "true" : "false");
+            btn.disabled = this.editing || !has;
+            btn.classList.toggle("is-on", !this.editing && has && this.open[panel.id]);
+            btn.setAttribute("aria-expanded", !this.editing && has && this.open[panel.id] ? "true" : "false");
         }
+        const editBtn = this.buttons.get("edit");
+        const cancelBtn = this.buttons.get("cancel");
+        editBtn.textContent = this.saving ? "保存中" : this.editing ? "保存" : "编辑";
+        editBtn.disabled = this.saving;
+        editBtn.classList.toggle("is-on", this.editing);
+        cancelBtn.hidden = !this.editing || this.saving;
+        hBtn.disabled = doc.horizontal.length === 0 || this.saving;
+        vBtn.disabled = doc.vertical.length === 0 || this.saving;
+        baseBtn.disabled = this.saving;
+    }
+    startEdit() {
+        var _a;
+        if (!this.doc || this.saving)
+            return;
+        this.editing = true;
+        this.stemEl.hidden = true;
+        for (const panel of PANELS)
+            this.panelEls[panel.id].hidden = true;
+        this.editHost.hidden = false;
+        this.fillEditors();
+        this.syncButtons(this.doc, this.current());
+        (_a = this.areas.get("stem")) === null || _a === void 0 ? void 0 : _a.focus();
+    }
+    fillEditors() {
+        const piece = this.current();
+        this.editHost.empty();
+        this.areas.clear();
+        for (const field of EDIT_FIELDS) {
+            const label = this.editHost.createEl("label", { text: field.text });
+            const area = this.editHost.createEl("textarea", {
+                attr: { "data-field": field.id, rows: field.id === "stem" ? "10" : "5" },
+            });
+            area.value = piece[field.id];
+            label.appendChild(area);
+            this.areas.set(field.id, area);
+        }
+    }
+    captureEdit() {
+        const piece = this.current();
+        for (const field of EDIT_FIELDS) {
+            const area = this.areas.get(field.id);
+            if (area)
+                piece[field.id] = area.value.replace(/\s+$/, "");
+        }
+    }
+    cancelEdit() {
+        return __awaiter(this, void 0, void 0, function* () {
+            if (!this.storePath && isInlineExam(this.source)) {
+                this.doc = parseExam(this.source);
+            }
+            else if (this.storePath) {
+                try {
+                    this.doc = parseExam(yield this.readStore());
+                }
+                catch (err) {
+                    new ObsidianApi.Notice(err instanceof Error ? err.message : "题目没有重新读出来");
+                    return;
+                }
+            }
+            this.editing = false;
+            this.editHost.hidden = true;
+            this.editHost.empty();
+            this.areas.clear();
+            yield this.paint();
+        });
+    }
+    /** 换题或退出做题模式前，把正在编辑的内容写回去。失败时留在编辑状态。 */
+    prepareToLeave() {
+        return __awaiter(this, void 0, void 0, function* () {
+            if (!this.editing)
+                return true;
+            yield this.saveEdit();
+            return !this.editing;
+        });
+    }
+    saveEdit() {
+        return __awaiter(this, void 0, void 0, function* () {
+            const doc = this.doc;
+            if (!doc || this.saving)
+                return;
+            this.captureEdit();
+            this.saving = true;
+            this.syncButtons(doc, this.current());
+            try {
+                const text = serializeExam(doc);
+                if (this.storePath)
+                    yield this.writeStore(text);
+                else
+                    yield this.writeInline(text);
+                this.editing = false;
+                this.editHost.hidden = true;
+                this.editHost.empty();
+                this.areas.clear();
+            }
+            catch (err) {
+                new ObsidianApi.Notice(err instanceof Error ? err.message : "没有写回去");
+            }
+            finally {
+                this.saving = false;
+            }
+            yield this.paint();
+        });
+    }
+    readStore() {
+        return __awaiter(this, void 0, void 0, function* () {
+            const path = this.storePath;
+            if (!path)
+                throw new Error("这道题没有单独的文件");
+            const file = this.app.vault.getAbstractFileByPath(path);
+            if (file instanceof ObsidianApi.TFile)
+                return this.app.vault.read(file);
+            if (!(yield this.app.vault.adapter.exists(path)))
+                throw new Error(`找不到 ${path}`);
+            return this.app.vault.adapter.read(path);
+        });
+    }
+    writeStore(text) {
+        return __awaiter(this, void 0, void 0, function* () {
+            const path = this.storePath;
+            if (!path)
+                throw new Error("这道题没有单独的文件");
+            const file = this.app.vault.getAbstractFileByPath(path);
+            if (file instanceof ObsidianApi.TFile)
+                yield this.app.vault.modify(file, text);
+            else
+                yield this.app.vault.adapter.write(path, text);
+            window.dispatchEvent(new CustomEvent("fh-exam-saved", { detail: path }));
+        });
+    }
+    reloadFromDisk() {
+        return __awaiter(this, void 0, void 0, function* () {
+            if (!this.storePath || this.editing || this.saving || this.dead)
+                return;
+            this.doc = parseExam(yield this.readStore());
+            yield this.paint();
+        });
+    }
+    writeInline(text) {
+        return __awaiter(this, void 0, void 0, function* () {
+            const file = this.app.vault.getAbstractFileByPath(this.sourcePath);
+            if (!(file instanceof ObsidianApi.TFile))
+                throw new Error("找不到这道题所在的笔记");
+            const note = yield this.app.vault.read(file);
+            const body = this.source.replace(/\s+$/, "");
+            const pattern = new RegExp("```exam\\r?\\n" + escapeRegExp(body) + "\\r?\\n```");
+            if (!pattern.test(note))
+                throw new Error("笔记里的题目代码块已经变了，没有写回去");
+            const next = text.replace(/\s+$/, "");
+            yield this.app.vault.modify(file, note.replace(pattern, "```exam\n" + next + "\n```"));
+            this.source = next;
+        });
     }
     dropPart(el) {
         const prev = this.parts.get(el);
@@ -10021,10 +10307,179 @@ class ExamCardView extends ObsidianApi.MarkdownRenderChild {
         });
     }
 }
+function escapeRegExp(text) {
+    return text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
 function registerExamCards(plugin) {
     plugin.registerMarkdownCodeBlockProcessor("exam", (source, el, ctx) => {
         ctx.addChild(new ExamCardView(el, plugin.app, source, ctx.sourcePath));
     });
+}
+
+/** 做题模式：一次只显示当前笔记里的一道题，用上一题 / 下一题切换。 */
+class ExamPracticeController extends ObsidianApi.Component {
+    constructor(plugin) {
+        super();
+        this.plugin = plugin;
+        this.sourceView = null;
+        this.editorEl = null;
+        this.host = null;
+        this.cardHost = null;
+        this.sectionEl = null;
+        this.titleEl = null;
+        this.posEl = null;
+        this.prevBtn = null;
+        this.nextBtn = null;
+        this.card = null;
+        this.slots = [];
+        this.index = 0;
+        this.path = "";
+        this.notePath = "";
+        this.token = 0;
+        this.memory = new Map();
+    }
+    onload() {
+        this.registerEvent(this.plugin.app.workspace.on("active-leaf-change", () => this.sync()));
+        this.registerEvent(this.plugin.app.workspace.on("layout-change", () => this.sync()));
+        this.plugin.app.workspace.onLayoutReady(() => this.sync());
+    }
+    onunload() {
+        this.clear();
+    }
+    sync() {
+        void this.render();
+    }
+    render() {
+        var _a;
+        return __awaiter(this, void 0, void 0, function* () {
+            const token = ++this.token;
+            const view = this.plugin.app.workspace.getActiveViewOfType(ObsidianApi.MarkdownView);
+            if (!this.plugin.settings.examPracticeMode || !view || view.getMode() !== "source" || !(view.file instanceof ObsidianApi.TFile)) {
+                if (this.card && !(yield this.card.prepareToLeave())) {
+                    if (token === this.token)
+                        yield this.plugin.ensureExamPracticeOn();
+                    return;
+                }
+                if (token !== this.token)
+                    return;
+                this.clear();
+                return;
+            }
+            const sourceView = view.containerEl.querySelector(".markdown-source-view");
+            if (!(sourceView instanceof HTMLElement)) {
+                this.clear();
+                return;
+            }
+            if (this.path === view.file.path && ((_a = this.host) === null || _a === void 0 ? void 0 : _a.isConnected) && this.sourceView === sourceView)
+                return;
+            const text = yield this.plugin.app.vault.read(view.file);
+            if (token !== this.token)
+                return;
+            const slots = listExamSlots(text);
+            if (!slots.length) {
+                this.clear();
+                return;
+            }
+            this.mount(view, sourceView, slots);
+        });
+    }
+    mount(view, sourceView, slots) {
+        var _a, _b, _c;
+        this.clear();
+        const file = view.file;
+        if (!(file instanceof ObsidianApi.TFile))
+            return;
+        this.path = file.path;
+        this.notePath = file.path;
+        this.slots = slots;
+        const remembered = (_a = this.memory.get(file.path)) !== null && _a !== void 0 ? _a : 0;
+        this.index = Math.min(Math.max(remembered, 0), slots.length - 1);
+        this.sourceView = sourceView;
+        sourceView.addClass("fh-exam-practice-on");
+        this.editorEl = sourceView.querySelector(".cm-editor");
+        (_b = this.editorEl) === null || _b === void 0 ? void 0 : _b.setAttribute("inert", "");
+        this.host = sourceView.createDiv({ cls: "fh-exam-practice" });
+        const sheet = this.host.createDiv({ cls: "fh-exam-practice-sheet" });
+        const nav = sheet.createDiv({ cls: "fh-exam-practice-nav" });
+        this.prevBtn = nav.createEl("button", { text: "上一题", attr: { type: "button" } });
+        this.posEl = nav.createSpan({ cls: "fh-exam-practice-pos" });
+        this.nextBtn = nav.createEl("button", { text: "下一题", attr: { type: "button" } });
+        this.sectionEl = sheet.createDiv({ cls: "fh-exam-practice-kicker" });
+        this.titleEl = sheet.createDiv({ cls: "fh-exam-practice-title" });
+        this.cardHost = sheet.createDiv({ cls: "fh-exam-practice-card" });
+        this.prevBtn.addEventListener("click", (ev) => {
+            ev.preventDefault();
+            void this.leaveAndMove(-1);
+        });
+        this.nextBtn.addEventListener("click", (ev) => {
+            ev.preventDefault();
+            void this.leaveAndMove(1);
+        });
+        this.host.addEventListener("keydown", (ev) => {
+            const target = ev.target;
+            if (target instanceof HTMLTextAreaElement || target instanceof HTMLInputElement)
+                return;
+            if (ev.key === "ArrowLeft" || ev.key === "PageUp") {
+                void this.leaveAndMove(-1);
+                ev.preventDefault();
+            }
+            else if (ev.key === "ArrowRight" || ev.key === "PageDown") {
+                void this.leaveAndMove(1);
+                ev.preventDefault();
+            }
+        });
+        const editor = view.editor;
+        (_c = editor.blur) === null || _c === void 0 ? void 0 : _c.call(editor);
+        this.showCurrent();
+    }
+    leaveAndMove(delta) {
+        return __awaiter(this, void 0, void 0, function* () {
+            const next = this.index + delta;
+            if (next < 0 || next >= this.slots.length)
+                return;
+            if (this.card && !(yield this.card.prepareToLeave()))
+                return;
+            this.index = next;
+            this.memory.set(this.path, next);
+            this.showCurrent();
+        });
+    }
+    showCurrent() {
+        const slot = this.slots[this.index];
+        if (!slot || !this.cardHost || !this.posEl || !this.sectionEl || !this.titleEl || !this.prevBtn || !this.nextBtn)
+            return;
+        this.posEl.textContent = `${this.index + 1} / ${this.slots.length}`;
+        this.sectionEl.textContent = slot.section;
+        this.sectionEl.toggleAttribute("hidden", slot.section === "");
+        this.titleEl.textContent = slot.title;
+        this.titleEl.toggleAttribute("hidden", slot.title === "");
+        this.prevBtn.disabled = this.index === 0;
+        this.nextBtn.disabled = this.index === this.slots.length - 1;
+        if (this.card) {
+            this.removeChild(this.card);
+            this.card = null;
+        }
+        this.cardHost.empty();
+        const card = new ExamCardView(this.cardHost, this.plugin.app, slot.spec, this.notePath);
+        this.addChild(card);
+        this.card = card;
+    }
+    clear() {
+        var _a, _b, _c;
+        if (this.card) {
+            this.removeChild(this.card);
+            this.card = null;
+        }
+        (_a = this.host) === null || _a === void 0 ? void 0 : _a.remove();
+        this.host = null;
+        this.cardHost = null;
+        (_b = this.editorEl) === null || _b === void 0 ? void 0 : _b.removeAttribute("inert");
+        this.editorEl = null;
+        (_c = this.sourceView) === null || _c === void 0 ? void 0 : _c.removeClass("fh-exam-practice-on");
+        this.sourceView = null;
+        this.path = "";
+        this.slots = [];
+    }
 }
 
 const refreshHtmlStyleEffect = state.StateEffect.define();
@@ -11598,6 +12053,13 @@ class FormatHotkeysPlugin extends ObsidianApi.Plugin {
                 name: "打开 Typora 配置",
                 callback: () => new TyporaConfigModal(this.app, this).open(),
             });
+            this.addCommand({
+                id: "toggle-exam-practice",
+                name: "切换做题模式",
+                callback: () => {
+                    void this.toggleExamPractice();
+                },
+            });
             installExtendSelection(this);
             this.addSettingTab(new FormatHotkeysSettingTab(this.app, this));
             this.registerEditorExtension(createAsmHighlightExtension());
@@ -11655,6 +12117,8 @@ class FormatHotkeysPlugin extends ObsidianApi.Plugin {
             installAnnotationHover(this);
             registerAnnoCalloutProcessor(this);
             registerExamCards(this);
+            this.examPractice = new ExamPracticeController(this);
+            this.addChild(this.examPractice);
             this.applyTyporaMode();
             this.applyTableStable();
             this.setupTableStripeRefresh();
@@ -11680,6 +12144,24 @@ class FormatHotkeysPlugin extends ObsidianApi.Plugin {
         refreshTableStripes(this.app);
         (_b = this.outlineMarkdownObserver) === null || _b === void 0 ? void 0 : _b.disconnect();
         restoreOutlineMarkdown();
+    }
+    toggleExamPractice() {
+        return __awaiter(this, void 0, void 0, function* () {
+            this.settings.examPracticeMode = !this.settings.examPracticeMode;
+            yield this.saveSettings();
+            this.toolbarManager.refresh();
+            this.examPractice.sync();
+        });
+    }
+    /** 退出做题模式时如果题目没写回去，把开关拨回来。 */
+    ensureExamPracticeOn() {
+        return __awaiter(this, void 0, void 0, function* () {
+            if (this.settings.examPracticeMode)
+                return;
+            this.settings.examPracticeMode = true;
+            yield this.saveSettings();
+            this.toolbarManager.refresh();
+        });
     }
     /**
      * 应用 Typora 显示模式：写入自定义 CSS 变量，并切换 body 标记类
@@ -12179,6 +12661,11 @@ class FormatHotkeysPlugin extends ObsidianApi.Plugin {
                         if (!this.settings.toolbarButtonOrder.includes(id)) {
                             this.settings.toolbarButtonOrder.push(id);
                         }
+                    }
+                    if (!this.settings.toolbarButtonOrder.includes("exam-practice")) {
+                        const order = this.settings.toolbarButtonOrder;
+                        const at = order.indexOf("typora-mode");
+                        order.splice(at >= 0 ? at + 1 : 0, 0, "exam-practice");
                     }
                 }
             }

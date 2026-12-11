@@ -72,6 +72,67 @@ export function isInlineExam(source: string): boolean {
     return /^@(stem|answer|analysis|book|h|v)(?:\s|$)/m.test(source);
 }
 
+function cleanField(text: string): string {
+    return text.replace(/^\n+/, "").replace(/\s+$/, "");
+}
+
+function writePiece(lines: string[], piece: ExamPiece, marker?: string): void {
+    if (marker !== undefined) lines.push(marker);
+    const fields: ExamField[] = ["stem", "answer", "analysis", "book"];
+    for (const field of fields) {
+        const text = cleanField(piece[field]);
+        if (!text) continue;
+        lines.push("@" + field);
+        lines.push(text);
+        lines.push("");
+    }
+}
+
+/** 把内存里的题目写回 @stem / @answer / @analysis / @book 文本。 */
+export function serializeExam(doc: ExamDoc): string {
+    const lines: string[] = [];
+    writePiece(lines, doc.base);
+    for (const piece of doc.horizontal) {
+        writePiece(lines, piece, piece.label ? `@h ${piece.label}` : "@h");
+    }
+    for (const piece of doc.vertical) {
+        writePiece(lines, piece, piece.label ? `@v ${piece.label}` : "@v");
+    }
+    return lines.join("\n").replace(/\n+$/, "") + "\n";
+}
+
+export interface ExamSlot {
+    spec: string;
+    title: string;
+    section: string;
+}
+
+/** 从一份真题笔记里按出现顺序取出每道 ```exam 题。 */
+export function listExamSlots(markdown: string): ExamSlot[] {
+    const lines = markdown.split(/\r?\n/);
+    let section = "";
+    let title = "";
+    const slots: ExamSlot[] = [];
+    for (let i = 0; i < lines.length; i++) {
+        const line = lines[i];
+        if (/^#\s+/.test(line) && !/^##\s+/.test(line)) {
+            section = line.replace(/^#\s+/, "").trim();
+        } else if (/^##\s+/.test(line)) {
+            title = line.replace(/^##\s+/, "").trim();
+        }
+        if (line.trim() !== "```exam") continue;
+        const body: string[] = [];
+        i += 1;
+        while (i < lines.length && lines[i].trim() !== "```") {
+            body.push(lines[i]);
+            i += 1;
+        }
+        const spec = body.join("\n").trim();
+        if (spec) slots.push({ spec, title, section });
+    }
+    return slots;
+}
+
 /** 代码块里只写题号时，到当前笔记旁边的隐藏目录里取题。 */
 export function examFilePath(sourcePath: string, spec: string): string {
     const name = spec.trim().replace(/^file:\s*/i, "").replace(/\\/g, "/");

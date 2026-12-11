@@ -115,6 +115,9 @@ export class EditorToolbarManager {
             case "typora-mode":
                 this.addTyporaModeButton();
                 return;
+            case "exam-practice":
+                this.addExamPracticeButton();
+                return;
             case "typora-config":
                 this.addTyporaConfigButton();
                 return;
@@ -140,6 +143,9 @@ export class EditorToolbarManager {
         switch (buttonId) {
             case "typora-mode":
                 void this.toggleTyporaMode();
+                return;
+            case "exam-practice":
+                void this.plugin.toggleExamPractice();
                 return;
             case "typora-config":
                 new TyporaConfigModal(this.plugin.app, this.plugin).open();
@@ -182,6 +188,23 @@ export class EditorToolbarManager {
         this.plugin.registerDomEvent(btn, "click", async (e) => {
             e.preventDefault();
             await this.toggleTyporaMode();
+        });
+    }
+
+    private addExamPracticeButton(): void {
+        if (!this.toolbarEl) return;
+
+        const isActive = this.plugin.settings.examPracticeMode;
+        const btn = this.toolbarEl.createEl("button", {
+            cls: `format-hotkeys-toolbar-btn format-hotkeys-exam-practice-btn${isActive ? " exam-practice-active" : ""}`,
+            text: isActive ? "✓ 做题模式" : "做题模式",
+        });
+        btn.setAttr("aria-label", isActive ? "关闭做题模式" : "开启做题模式，一次只看一道题");
+
+        this.plugin.registerDomEvent(btn, "mousedown", (e) => e.preventDefault());
+        this.plugin.registerDomEvent(btn, "click", async (e) => {
+            e.preventDefault();
+            await this.plugin.toggleExamPractice();
         });
     }
 

@@ -1160,6 +1160,15 @@ body.typora-mode-active .markdown-source-view.mod-cm6 .cm-formatting-footref {
     background-color: var(--interactive-accent-hover) !important;
 }
 
+.format-hotkeys-toolbar-btn.exam-practice-active {
+    background-color: var(--interactive-accent) !important;
+    color: var(--text-on-accent) !important;
+}
+
+.format-hotkeys-toolbar-btn.exam-practice-active:hover {
+    background-color: var(--interactive-accent-hover) !important;
+}
+
 .markdown-source-view:has(.format-hotkeys-toolbar) {
     position: relative;
 }
@@ -2212,7 +2221,8 @@ body.typora-mode-active .markdown-source-view.mod-cm6 .cm-active.fh-term-body {
     border-radius: 999px;
 }
 
-.fh-exam-bar button[data-kind="reveal"] {
+.fh-exam-bar button[data-kind="reveal"],
+.fh-exam-bar button[data-kind="tool"] {
     border-radius: 4px;
 }
 
@@ -2244,6 +2254,18 @@ body.typora-mode-active .markdown-source-view.mod-cm6 .cm-active.fh-term-body {
 .fh-exam-bar button[data-act="book"] {
     color: #3d5c56;
     border-color: #3d5c56;
+}
+
+.fh-exam-bar button[data-act="edit"],
+.fh-exam-bar button[data-act="cancel"] {
+    color: var(--text-normal);
+    border-color: var(--text-muted);
+}
+
+.fh-exam-bar button[data-act="edit"].is-on {
+    background: var(--text-normal);
+    color: var(--background-primary);
+    border-color: var(--text-normal);
 }
 
 .fh-exam-bar button:hover:not(:disabled):not(.is-on) {
@@ -2385,4 +2407,92 @@ body.typora-mode-active .markdown-source-view.mod-cm6 .cm-active.fh-term-body {
 .fh-exam-error {
     margin: 0.2em 0;
     color: var(--text-error, #d1242f);
+}
+
+.fh-exam-editor label {
+    display: block;
+    margin: 0.85em 0 0;
+    color: var(--text-muted);
+    font-size: 0.88em;
+}
+
+.fh-exam-editor textarea {
+    display: block;
+    width: 100%;
+    margin-top: 0.28em;
+    padding: 0.45em 0.6em;
+    border: 1px solid var(--background-modifier-border);
+    border-radius: 4px;
+    background: var(--background-primary);
+    color: var(--text-normal);
+    font: inherit;
+    line-height: 1.55;
+    resize: vertical;
+}
+
+.markdown-source-view.fh-exam-practice-on > .cm-editor {
+    visibility: hidden;
+    pointer-events: none;
+}
+
+.fh-exam-practice {
+    position: absolute;
+    z-index: 1;
+    inset: 0 0 72px 0;
+    overflow: auto;
+    background: var(--background-primary);
+    padding: 1.2em 1.4em 2em;
+}
+
+.fh-exam-practice-sheet {
+    width: min(100%, var(--typora-content-width, 860px));
+    margin: 0 auto;
+}
+
+.fh-exam-practice-nav {
+    position: sticky;
+    top: 0;
+    z-index: 2;
+    display: flex;
+    align-items: center;
+    gap: 0.55em;
+    padding: 0.15em 0 0.85em;
+    background: var(--background-primary);
+}
+
+.fh-exam-practice-nav button {
+    appearance: none;
+    font: inherit;
+    padding: 0.18em 0.75em;
+    border: 1px solid var(--text-muted);
+    border-radius: 999px;
+    background: var(--background-primary);
+    color: var(--text-normal);
+    cursor: pointer;
+}
+
+.fh-exam-practice-nav button:hover:not(:disabled) {
+    background: var(--background-modifier-hover);
+}
+
+.fh-exam-practice-nav button:disabled {
+    opacity: 0.38;
+    cursor: default;
+}
+
+.fh-exam-practice-pos {
+    color: var(--text-muted);
+    font-size: 0.92em;
+}
+
+.fh-exam-practice-kicker {
+    color: var(--text-muted);
+    font-size: 0.92em;
+}
+
+.fh-exam-practice-title {
+    margin: 0.12em 0 0.7em;
+    font-size: 1.35em;
+    font-weight: 650;
+    line-height: 1.35;
 }
