@@ -2172,7 +2172,7 @@ body.typora-mode-active .markdown-source-view.mod-cm6 .cm-active.fh-term-body {
     background-image: none !important;
 }
 
-/* 真题题卡：答案、解析、课本默认收起，横向 / 纵向切换变式 */
+/* 真题题卡：原题 / 横向 / 纵向是圆钮，答案 / 解析 / 课本是方钮，后三个跟着当前题型走 */
 :is(.markdown-rendered, .markdown-source-view) :is(pre, .cm-preview-code-block, .cm-embed-block):has(.fh-exam) {
     background: transparent;
     border: none;
@@ -2193,7 +2193,7 @@ body.typora-mode-active .markdown-source-view.mod-cm6 .cm-active.fh-term-body {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
-    gap: 0.15em 0.15em;
+    gap: 0.35em;
     margin: 0 0 0.55em;
 }
 
@@ -2202,23 +2202,143 @@ body.typora-mode-active .markdown-source-view.mod-cm6 .cm-active.fh-term-body {
     font: inherit;
     font-size: 0.92em;
     line-height: 1.45;
-    padding: 0.12em 0.62em 0.16em;
-    border: 1px solid var(--background-modifier-border);
-    border-radius: 6px;
-    background: var(--background-primary);
-    color: var(--text-muted);
+    padding: 0.14em 0.72em 0.16em;
+    border: 1px solid transparent;
+    background: transparent;
     cursor: pointer;
 }
 
-.fh-exam-bar button:hover:not(:disabled) {
+.fh-exam-bar button[data-kind="axis"] {
+    border-radius: 999px;
+}
+
+.fh-exam-bar button[data-kind="reveal"] {
+    border-radius: 4px;
+}
+
+.fh-exam-bar button[data-act="base"] {
     color: var(--text-normal);
+    border-color: var(--text-muted);
+}
+
+.fh-exam-bar button[data-act="h"] {
+    color: #2f5f99;
+    border-color: #2f5f99;
+}
+
+.fh-exam-bar button[data-act="v"] {
+    color: #9a5414;
+    border-color: #9a5414;
+}
+
+.fh-exam-bar button[data-act="answer"] {
+    color: #1f6b45;
+    border-color: #1f6b45;
+}
+
+.fh-exam-bar button[data-act="analysis"] {
+    color: #6a3d2a;
+    border-color: #6a3d2a;
+}
+
+.fh-exam-bar button[data-act="book"] {
+    color: #3d5c56;
+    border-color: #3d5c56;
+}
+
+.fh-exam-bar button:hover:not(:disabled):not(.is-on) {
     background: var(--background-modifier-hover);
 }
 
-.fh-exam-bar button.is-on {
-    color: var(--text-normal);
-    border-color: var(--text-muted);
-    background: var(--background-modifier-hover);
+.fh-exam-bar button[data-act="base"].is-on {
+    background: var(--text-normal);
+    color: var(--background-primary);
+    border-color: var(--text-normal);
+}
+
+.fh-exam-bar button[data-act="h"].is-on {
+    background: #2f5f99;
+    color: #fff;
+    border-color: #2f5f99;
+}
+
+.fh-exam-bar button[data-act="v"].is-on {
+    background: #9a5414;
+    color: #fff;
+    border-color: #9a5414;
+}
+
+.fh-exam-bar button[data-act="answer"].is-on {
+    background: #1f6b45;
+    color: #fff;
+    border-color: #1f6b45;
+}
+
+.fh-exam-bar button[data-act="analysis"].is-on {
+    background: #6a3d2a;
+    color: #fff;
+    border-color: #6a3d2a;
+}
+
+.fh-exam-bar button[data-act="book"].is-on {
+    background: #3d5c56;
+    color: #fff;
+    border-color: #3d5c56;
+}
+
+.theme-dark .fh-exam-bar button[data-act="h"] {
+    color: #9ec0ea;
+    border-color: #9ec0ea;
+}
+
+.theme-dark .fh-exam-bar button[data-act="v"] {
+    color: #e2b07a;
+    border-color: #e2b07a;
+}
+
+.theme-dark .fh-exam-bar button[data-act="answer"] {
+    color: #8dcea8;
+    border-color: #8dcea8;
+}
+
+.theme-dark .fh-exam-bar button[data-act="analysis"] {
+    color: #e0b09a;
+    border-color: #e0b09a;
+}
+
+.theme-dark .fh-exam-bar button[data-act="book"] {
+    color: #a9cfc7;
+    border-color: #a9cfc7;
+}
+
+.theme-dark .fh-exam-bar button[data-act="h"].is-on {
+    background: #2f5f99;
+    color: #fff;
+    border-color: #2f5f99;
+}
+
+.theme-dark .fh-exam-bar button[data-act="v"].is-on {
+    background: #9a5414;
+    color: #fff;
+    border-color: #9a5414;
+}
+
+.theme-dark .fh-exam-bar button[data-act="answer"].is-on {
+    background: #1f6b45;
+    color: #fff;
+    border-color: #1f6b45;
+}
+
+.theme-dark .fh-exam-bar button[data-act="analysis"].is-on {
+    background: #6a3d2a;
+    color: #fff;
+    border-color: #6a3d2a;
+}
+
+.theme-dark .fh-exam-bar button[data-act="book"].is-on {
+    background: #3d5c56;
+    color: #fff;
+    border-color: #3d5c56;
 }
 
 .fh-exam-bar button:disabled {
@@ -2228,8 +2348,8 @@ body.typora-mode-active .markdown-source-view.mod-cm6 .cm-active.fh-term-body {
 
 .fh-exam-sep {
     width: 1px;
-    height: 0.9em;
-    margin: 0 0.35em;
+    height: 1.1em;
+    margin: 0 0.2em;
     background: var(--background-modifier-border);
 }
 
@@ -2246,7 +2366,15 @@ body.typora-mode-active .markdown-source-view.mod-cm6 .cm-active.fh-term-body {
 }
 
 .fh-exam-panel[data-panel="answer"] {
-    border-left-color: var(--color-green, #2f6f4e);
+    border-left-color: #1f6b45;
+}
+
+.fh-exam-panel[data-panel="analysis"] {
+    border-left-color: #6a3d2a;
+}
+
+.fh-exam-panel[data-panel="book"] {
+    border-left-color: #3d5c56;
 }
 
 .fh-exam-panel[data-panel="book"] img {

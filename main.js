@@ -9867,20 +9867,25 @@ class ExamCardView extends ObsidianApi.MarkdownRenderChild {
             else if (act === "base")
                 this.step("base");
         });
-        for (const panel of PANELS) {
-            this.buttons.set(panel.id, bar.createEl("button", { text: panel.text, attr: { type: "button", "data-act": panel.id } }));
-        }
-        bar.createSpan({ cls: "fh-exam-sep" });
-        this.buttons.set("h", bar.createEl("button", {
-            attr: { type: "button", "data-act": "h", title: "同一难度：换条件，或换成另一种算法" },
-        }));
-        this.buttons.set("v", bar.createEl("button", {
-            attr: { type: "button", "data-act": "v", title: "还是这个知识点，难度加深" },
-        }));
         this.buttons.set("base", bar.createEl("button", {
             text: "原题",
-            attr: { type: "button", "data-act": "base" },
+            attr: { type: "button", "data-act": "base", "data-kind": "axis", title: "回到这道题本身" },
         }));
+        this.buttons.set("h", bar.createEl("button", {
+            text: "横向",
+            attr: { type: "button", "data-act": "h", "data-kind": "axis", title: "同一难度：换条件，或换成另一种算法" },
+        }));
+        this.buttons.set("v", bar.createEl("button", {
+            text: "纵向",
+            attr: { type: "button", "data-act": "v", "data-kind": "axis", title: "还是这个知识点，难度加深" },
+        }));
+        bar.createSpan({ cls: "fh-exam-sep" });
+        for (const panel of PANELS) {
+            this.buttons.set(panel.id, bar.createEl("button", {
+                text: panel.text,
+                attr: { type: "button", "data-act": panel.id, "data-kind": "reveal" },
+            }));
+        }
         this.tagEl = this.root.createDiv({ cls: "fh-exam-tag" });
         this.stemEl = this.root.createDiv({ cls: "fh-exam-stem" });
         this.panelEls = {
@@ -9945,7 +9950,10 @@ class ExamCardView extends ObsidianApi.MarkdownRenderChild {
             const token = ++this.paintToken;
             const piece = this.current();
             this.syncButtons(doc, piece);
-            const tag = this.axis === "base" ? "" : `${this.axis === "h" ? "横向" : "纵向"}${piece.label ? " · " + piece.label : ""}`;
+            const total = this.axis === "h" ? doc.horizontal.length : this.axis === "v" ? doc.vertical.length : 0;
+            const tag = this.axis === "base"
+                ? ""
+                : `${this.axis === "h" ? "横向" : "纵向"} ${this.index + 1}/${total}${piece.label ? " · " + piece.label : ""}`;
             this.tagEl.textContent = tag;
             this.tagEl.toggleAttribute("hidden", tag === "");
             yield this.fill(this.stemEl, maskStem(piece.stem) || "（这道变式还没有题干）", token);
@@ -9974,11 +9982,14 @@ class ExamCardView extends ObsidianApi.MarkdownRenderChild {
         const baseBtn = this.buttons.get("base");
         hBtn.disabled = doc.horizontal.length === 0;
         vBtn.disabled = doc.vertical.length === 0;
-        hBtn.textContent = axisText("横向", this.axis === "h", this.index, doc.horizontal.length);
-        vBtn.textContent = axisText("纵向", this.axis === "v", this.index, doc.vertical.length);
+        hBtn.textContent = "横向";
+        vBtn.textContent = "纵向";
+        baseBtn.classList.toggle("is-on", this.axis === "base");
         hBtn.classList.toggle("is-on", this.axis === "h");
         vBtn.classList.toggle("is-on", this.axis === "v");
-        baseBtn.toggleAttribute("hidden", this.axis === "base");
+        baseBtn.setAttribute("aria-pressed", this.axis === "base" ? "true" : "false");
+        hBtn.setAttribute("aria-pressed", this.axis === "h" ? "true" : "false");
+        vBtn.setAttribute("aria-pressed", this.axis === "v" ? "true" : "false");
         for (const panel of PANELS) {
             const btn = this.buttons.get(panel.id);
             const has = !!piece[panel.id].trim();
@@ -10009,11 +10020,6 @@ class ExamCardView extends ObsidianApi.MarkdownRenderChild {
             el.replaceChildren(...Array.from(holder.childNodes));
         });
     }
-}
-function axisText(name, active, index, total) {
-    if (!total || !active)
-        return name;
-    return `${name} ${index + 1}/${total}`;
 }
 function registerExamCards(plugin) {
     plugin.registerMarkdownCodeBlockProcessor("exam", (source, el, ctx) => {
