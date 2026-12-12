@@ -10670,7 +10670,12 @@ class ExamPracticeController extends ObsidianApi.Component {
         this.path = "";
         this.notePath = "";
         this.token = 0;
-        this.memory = new Map();
+        /** 按笔记记住上次看到的题目。和光标位置分开存，避免互相覆盖。 */
+        this.progress = {};
+        this.progressPath = "";
+        this.savedJson = "";
+        this.flushTimer = 0;
+        this.progressReady = Promise.resolve();
         this.onKey = (ev) => {
             var _a, _b, _c, _d;
             if (!((_a = this.host) === null || _a === void 0 ? void 0 : _a.isConnected))
@@ -10708,11 +10713,29 @@ class ExamPracticeController extends ObsidianApi.Component {
         };
     }
     onload() {
+        this.progressPath = `${this.plugin.manifest.dir}/exam-progress.json`;
+        this.progressReady = this.loadProgress();
         this.registerEvent(this.plugin.app.workspace.on("active-leaf-change", () => this.sync()));
         this.registerEvent(this.plugin.app.workspace.on("layout-change", () => this.sync()));
+        this.registerEvent(this.plugin.app.vault.on("rename", (file, oldPath) => {
+            if (file.path === oldPath || !this.progress[oldPath])
+                return;
+            this.progress[file.path] = this.progress[oldPath];
+            delete this.progress[oldPath];
+            if (this.path === oldPath)
+                this.path = file.path;
+            this.scheduleFlush();
+        }));
+        this.registerEvent(this.plugin.app.vault.on("delete", (file) => {
+            if (!this.progress[file.path])
+                return;
+            delete this.progress[file.path];
+            this.scheduleFlush();
+        }));
         this.plugin.app.workspace.onLayoutReady(() => this.sync());
     }
     onunload() {
+        this.flushProgress(true);
         this.clear();
     }
     sync() {
@@ -10721,6 +10744,7 @@ class ExamPracticeController extends ObsidianApi.Component {
     render() {
         var _a;
         return __awaiter(this, void 0, void 0, function* () {
+            yield this.progressReady;
             const token = ++this.token;
             const view = this.plugin.app.workspace.getActiveViewOfType(ObsidianApi.MarkdownView);
             if (!this.plugin.settings.examPracticeMode || !view || view.getMode() !== "source" || !(view.file instanceof ObsidianApi.TFile)) {
@@ -10753,7 +10777,7 @@ class ExamPracticeController extends ObsidianApi.Component {
         });
     }
     mount(view, sourceView, slots) {
-        var _a, _b, _c;
+        var _a, _b;
         this.clear();
         const file = view.file;
         if (!(file instanceof ObsidianApi.TFile))
@@ -10761,12 +10785,11 @@ class ExamPracticeController extends ObsidianApi.Component {
         this.path = file.path;
         this.notePath = file.path;
         this.slots = slots;
-        const remembered = (_a = this.memory.get(file.path)) !== null && _a !== void 0 ? _a : 0;
-        this.index = Math.min(Math.max(remembered, 0), slots.length - 1);
+        this.index = this.rememberedIndex(file.path, slots);
         this.sourceView = sourceView;
         sourceView.addClass("fh-exam-practice-on");
         this.editorEl = sourceView.querySelector(".cm-editor");
-        (_b = this.editorEl) === null || _b === void 0 ? void 0 : _b.setAttribute("inert", "");
+        (_a = this.editorEl) === null || _a === void 0 ? void 0 : _a.setAttribute("inert", "");
         this.host = sourceView.createDiv({ cls: "fh-exam-practice" });
         const sheet = this.host.createDiv({ cls: "fh-exam-practice-sheet" });
         this.sectionEl = sheet.createDiv({ cls: "fh-exam-practice-kicker" });
@@ -10776,7 +10799,7 @@ class ExamPracticeController extends ObsidianApi.Component {
         this.posEl = nav.createSpan({ cls: "fh-exam-practice-pos" });
         window.addEventListener("keydown", this.onKey, true);
         const editor = view.editor;
-        (_c = editor.blur) === null || _c === void 0 ? void 0 : _c.call(editor);
+        (_b = editor.blur) === null || _b === void 0 ? void 0 : _b.call(editor);
         this.showCurrent();
     }
     leaveAndMove(delta) {
@@ -10787,7 +10810,7 @@ class ExamPracticeController extends ObsidianApi.Component {
             if (this.card && !(yield this.card.prepareToLeave()))
                 return;
             this.index = next;
-            this.memory.set(this.path, next);
+            this.remember();
             this.showCurrent();
         });
     }
@@ -10809,6 +10832,101 @@ class ExamPracticeController extends ObsidianApi.Component {
         this.addChild(card);
         this.card = card;
     }
+    rememberedIndex(path, slots) {
+        const saved = this.progress[path];
+        if (!saved)
+            return 0;
+        const bySpec = slots.findIndex((slot) => slot.spec.trim() === saved.spec.trim());
+        if (bySpec >= 0)
+            return bySpec;
+        return Math.min(Math.max(saved.index, 0), slots.length - 1);
+    }
+    remember() {
+        const slot = this.slots[this.index];
+        if (!this.path || !slot)
+            return;
+        const prev = this.progress[this.path];
+        const spec = slot.spec.trim();
+        if (prev && prev.spec === spec && prev.index === this.index)
+            return;
+        this.progress[this.path] = { spec, index: this.index };
+        this.scheduleFlush();
+    }
+    scheduleFlush() {
+        window.clearTimeout(this.flushTimer);
+        this.flushTimer = window.setTimeout(() => {
+            this.flushTimer = 0;
+            this.flushProgress(false);
+        }, 300);
+    }
+    loadProgress() {
+        return __awaiter(this, void 0, void 0, function* () {
+            try {
+                const adapter = this.plugin.app.vault.adapter;
+                if (!(yield adapter.exists(this.progressPath)))
+                    return;
+                const parsed = JSON.parse(yield adapter.read(this.progressPath));
+                if (!parsed || typeof parsed !== "object")
+                    return;
+                this.progress = parsed;
+                this.savedJson = JSON.stringify(this.progress);
+            }
+            catch (err) {
+                console.error("Obsidian_Editor: 读取做题进度失败", err);
+            }
+        });
+    }
+    flushProgress(sync) {
+        window.clearTimeout(this.flushTimer);
+        this.flushTimer = 0;
+        const json = JSON.stringify(this.progress);
+        if (!this.progressPath || json === this.savedJson)
+            return;
+        if (sync && this.flushProgressSync(json))
+            return;
+        void this.flushProgressAsync(json);
+    }
+    flushProgressSync(json) {
+        try {
+            const adapter = this.plugin.app.vault.adapter;
+            if (!(adapter instanceof ObsidianApi.FileSystemAdapter))
+                return false;
+            const req = nodeRequire$1();
+            if (!req)
+                return false;
+            const fs = req("fs");
+            const pathMod = req("path");
+            const full = adapter.getFullPath(this.progressPath);
+            const dir = pathMod.dirname(full);
+            if (!fs.existsSync(dir))
+                fs.mkdirSync(dir, { recursive: true });
+            fs.writeFileSync(full, json, "utf8");
+            this.savedJson = json;
+            return true;
+        }
+        catch (err) {
+            console.error("Obsidian_Editor: 写入做题进度失败", err);
+            return false;
+        }
+    }
+    flushProgressAsync(json) {
+        return __awaiter(this, void 0, void 0, function* () {
+            try {
+                if (json !== JSON.stringify(this.progress) || json === this.savedJson)
+                    return;
+                const adapter = this.plugin.app.vault.adapter;
+                const parent = this.progressPath.substring(0, this.progressPath.lastIndexOf("/"));
+                if (parent && !(yield adapter.exists(parent)))
+                    yield adapter.mkdir(parent);
+                yield adapter.write(this.progressPath, json);
+                if (json === JSON.stringify(this.progress))
+                    this.savedJson = json;
+            }
+            catch (err) {
+                console.error("Obsidian_Editor: 写入做题进度失败", err);
+            }
+        });
+    }
     clear() {
         var _a, _b, _c;
         window.removeEventListener("keydown", this.onKey, true);
@@ -10826,6 +10944,15 @@ class ExamPracticeController extends ObsidianApi.Component {
         this.path = "";
         this.slots = [];
     }
+}
+function nodeRequire$1() {
+    const g = globalThis;
+    if (typeof g.require === "function")
+        return g.require.bind(g);
+    const w = window;
+    if (typeof w.require === "function")
+        return w.require.bind(w);
+    return null;
 }
 
 const refreshHtmlStyleEffect = state.StateEffect.define();
