@@ -212,7 +212,10 @@ export class ExamCardView extends MarkdownRenderChild {
 
         this.tagEl = this.root.createDiv({ cls: "fh-exam-tag" });
         this.stemEl = this.root.createDiv({ cls: "fh-exam-stem" });
-        this.stemEl.addEventListener("click", (ev) => this.onSurfaceClick(ev, "stem"));
+        this.stemEl.addEventListener("click", (ev) => {
+            if (this.pickChoice(ev)) return;
+            this.onSurfaceClick(ev, "stem");
+        });
 
         const actionBar = this.root.createDiv({ cls: "fh-exam-bar fh-exam-actions" });
         actionBar.addEventListener("click", onBarClick);
@@ -330,6 +333,32 @@ export class ExamCardView extends MarkdownRenderChild {
             btn.classList.toggle("is-empty", !has);
             btn.setAttribute("aria-expanded", this.open[panel.id] ? "true" : "false");
         }
+    }
+
+    /** 单项选择：点某一项就勾上它，并清掉同一组里的其他勾。不写回题目文件。 */
+    private pickChoice(ev: MouseEvent): boolean {
+        if (this.liveField === "stem") return false;
+        const target = ev.target;
+        if (!(target instanceof Element)) return false;
+        const item = target.closest(".task-list-item");
+        if (!(item instanceof HTMLElement) || !this.stemEl.contains(item)) return false;
+        const box = item.querySelector("input[type='checkbox']");
+        if (!(box instanceof HTMLInputElement)) return false;
+        const clickedBox = target instanceof HTMLInputElement || !!target.closest("input[type='checkbox']");
+        const selected = window.getSelection();
+        if (!clickedBox && selected && !selected.isCollapsed) return false;
+        const turnOn = clickedBox ? box.checked : !box.checked;
+        ev.preventDefault();
+        ev.stopPropagation();
+        const list = item.parentElement;
+        window.setTimeout(() => {
+            if (!list?.isConnected) return;
+            for (const input of Array.from(list.querySelectorAll(":scope > .task-list-item input[type='checkbox']"))) {
+                if (input instanceof HTMLInputElement) input.checked = false;
+            }
+            box.checked = turnOn;
+        }, 0);
+        return true;
     }
 
     private onSurfaceClick(ev: MouseEvent, field: ExamField): void {
@@ -607,6 +636,9 @@ export class ExamCardView extends MarkdownRenderChild {
             return;
         }
         replaceImageMarkers(el, images);
+        for (const input of Array.from(el.querySelectorAll("input.task-list-item-checkbox"))) {
+            if (input instanceof HTMLInputElement) input.disabled = false;
+        }
         this.parts.set(el, part);
     }
 }

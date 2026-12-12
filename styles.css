@@ -2444,6 +2444,15 @@ body.typora-mode-active .markdown-source-view.mod-cm6 .cm-active.fh-term-body {
     float: none !important;
 }
 
+.fh-exam .task-list-item {
+    cursor: pointer;
+}
+
+.fh-exam .task-list-item-checkbox {
+    pointer-events: auto;
+    cursor: pointer;
+}
+
 .fh-exam-live {
     display: block;
     width: 100%;
