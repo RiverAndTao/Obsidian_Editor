@@ -176,8 +176,7 @@ export class ExamCardView extends MarkdownRenderChild {
                 void this.togglePanel(act);
                 return;
             }
-            if (act === "h") this.step("h");
-            else if (act === "v") this.step("v");
+            if (act === "h") this.stepHorizontal(1);
             else if (act === "base") this.step("base");
         };
 
@@ -198,17 +197,6 @@ export class ExamCardView extends MarkdownRenderChild {
         });
         paintAxisIcon(hBtn, "h");
         this.buttons.set("h", hBtn);
-        const vBtn = axisBar.createEl("button", {
-            attr: {
-                type: "button",
-                "data-act": "v",
-                "data-kind": "axis",
-                "aria-label": "纵向",
-                title: "纵向：还是这个知识点，难度加深",
-            },
-        });
-        paintAxisIcon(vBtn, "v");
-        this.buttons.set("v", vBtn);
 
         this.tagEl = this.root.createDiv({ cls: "fh-exam-tag" });
         this.stemEl = this.root.createDiv({ cls: "fh-exam-stem" });
@@ -236,16 +224,25 @@ export class ExamCardView extends MarkdownRenderChild {
         }
     }
 
-    private step(act: Axis): void {
+    private step(act: "base"): void {
         const doc = this.doc;
         if (!doc || this.saving) return;
-        if (act === "h" && !doc.horizontal.length) return;
-        if (act === "v" && !doc.vertical.length) return;
         const dirty = this.finishLiveSync();
         if (act === "base") {
             this.axis = "base";
             this.index = 0;
-        } else if (act === "h") {
+        }
+        this.open = { answer: false, analysis: false, book: false };
+        if (dirty) void this.persistCaptured();
+        void this.paint();
+    }
+
+    /** 左键往前一道横向，右键往后一道；尽头绕回原题。 */
+    stepHorizontal(dir: 1 | -1): void {
+        const doc = this.doc;
+        if (!doc || this.saving || !doc.horizontal.length) return;
+        const dirty = this.finishLiveSync();
+        if (dir > 0) {
             if (this.axis !== "h") {
                 this.axis = "h";
                 this.index = 0;
@@ -255,11 +252,11 @@ export class ExamCardView extends MarkdownRenderChild {
                 this.axis = "base";
                 this.index = 0;
             }
-        } else if (this.axis !== "v") {
-            this.axis = "v";
-            this.index = 0;
-        } else if (this.index + 1 < doc.vertical.length) {
-            this.index += 1;
+        } else if (this.axis !== "h") {
+            this.axis = "h";
+            this.index = doc.horizontal.length - 1;
+        } else if (this.index > 0) {
+            this.index -= 1;
         } else {
             this.axis = "base";
             this.index = 0;
@@ -283,10 +280,10 @@ export class ExamCardView extends MarkdownRenderChild {
         const piece = this.current();
         this.stemEl.hidden = false;
         this.syncButtons(doc, piece);
-        const total = this.axis === "h" ? doc.horizontal.length : this.axis === "v" ? doc.vertical.length : 0;
-        const tag = this.axis === "base"
-            ? ""
-            : `${this.axis === "h" ? "横向" : "纵向"} ${this.index + 1}/${total}${piece.label ? " · " + piece.label : ""}`;
+        const total = this.axis === "h" ? doc.horizontal.length : 0;
+        const tag = this.axis === "h"
+            ? `横向 ${this.index + 1}/${total}${piece.label ? " · " + piece.label : ""}`
+            : "";
         this.tagEl.textContent = tag;
         this.tagEl.toggleAttribute("hidden", tag === "");
         if (this.liveField !== "stem") {
@@ -313,19 +310,14 @@ export class ExamCardView extends MarkdownRenderChild {
 
     private syncButtons(doc: ExamDoc, piece: ExamPiece): void {
         const hBtn = this.buttons.get("h")!;
-        const vBtn = this.buttons.get("v")!;
         const baseBtn = this.buttons.get("base")!;
         hBtn.disabled = doc.horizontal.length === 0 || this.saving;
-        vBtn.disabled = doc.vertical.length === 0 || this.saving;
         baseBtn.disabled = this.saving;
         paintAxisIcon(hBtn, "h");
-        paintAxisIcon(vBtn, "v");
         baseBtn.classList.toggle("is-on", this.axis === "base");
         hBtn.classList.toggle("is-on", this.axis === "h");
-        vBtn.classList.toggle("is-on", this.axis === "v");
         baseBtn.setAttribute("aria-pressed", this.axis === "base" ? "true" : "false");
         hBtn.setAttribute("aria-pressed", this.axis === "h" ? "true" : "false");
-        vBtn.setAttribute("aria-pressed", this.axis === "v" ? "true" : "false");
         for (const panel of PANELS) {
             const btn = this.buttons.get(panel.id)!;
             const has = !!piece[panel.id].trim();

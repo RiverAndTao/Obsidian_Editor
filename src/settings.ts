@@ -55,7 +55,7 @@ export interface FormatHotkeysSettings {
     /** 工具栏布局版本：升级时用于一次性迁移精简默认按钮 */
     toolbarLayoutVersion: number;
     typoraMode: boolean;
-    /** 真题笔记一次只显示一道题，并用上一题 / 下一题切换 */
+    /** 真题笔记一次只显示一道题。↑↓ 换题，←→ 换横向变式 */
     examPracticeMode: boolean;
     typora: TyporaStyleSettings;
     /** 是否恢复上次编辑位置（切换文件 / 关闭重开后恢复光标/滚动/选区） */

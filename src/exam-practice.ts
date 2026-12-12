@@ -3,7 +3,7 @@ import { ExamCardView } from "./exam-card";
 import { listExamSlots, type ExamSlot } from "./exam-parse";
 import type FormatHotkeysPlugin from "./main";
 
-/** 做题模式：一次只显示当前笔记里的一道题，用上一题 / 下一题切换。 */
+/** 做题模式：一次只显示一道题。↑↓ 换题，←→ 换这道题的横向变式。 */
 export class ExamPracticeController extends Component {
     private sourceView: HTMLElement | null = null;
     private editorEl: HTMLElement | null = null;
@@ -12,8 +12,6 @@ export class ExamPracticeController extends Component {
     private sectionEl: HTMLElement | null = null;
     private titleEl: HTMLElement | null = null;
     private posEl: HTMLElement | null = null;
-    private prevBtn: HTMLButtonElement | null = null;
-    private nextBtn: HTMLButtonElement | null = null;
     private card: ExamCardView | null = null;
     private slots: ExamSlot[] = [];
     private index = 0;
@@ -89,29 +87,8 @@ export class ExamPracticeController extends Component {
         this.titleEl = sheet.createDiv({ cls: "fh-exam-practice-title" });
         this.cardHost = sheet.createDiv({ cls: "fh-exam-practice-card" });
         const nav = this.host.createDiv({ cls: "fh-exam-practice-nav" });
-        this.prevBtn = nav.createEl("button", { text: "上一题", attr: { type: "button" } });
         this.posEl = nav.createSpan({ cls: "fh-exam-practice-pos" });
-        this.nextBtn = nav.createEl("button", { text: "下一题", attr: { type: "button" } });
-
-        this.prevBtn.addEventListener("click", (ev) => {
-            ev.preventDefault();
-            void this.leaveAndMove(-1);
-        });
-        this.nextBtn.addEventListener("click", (ev) => {
-            ev.preventDefault();
-            void this.leaveAndMove(1);
-        });
-        this.host.addEventListener("keydown", (ev) => {
-            const target = ev.target;
-            if (target instanceof HTMLTextAreaElement || target instanceof HTMLInputElement) return;
-            if (ev.key === "ArrowLeft" || ev.key === "PageUp") {
-                void this.leaveAndMove(-1);
-                ev.preventDefault();
-            } else if (ev.key === "ArrowRight" || ev.key === "PageDown") {
-                void this.leaveAndMove(1);
-                ev.preventDefault();
-            }
-        });
+        window.addEventListener("keydown", this.onKey, true);
 
         const editor = view.editor as { blur?: () => void };
         editor.blur?.();
@@ -129,14 +106,12 @@ export class ExamPracticeController extends Component {
 
     private showCurrent(): void {
         const slot = this.slots[this.index];
-        if (!slot || !this.cardHost || !this.posEl || !this.sectionEl || !this.titleEl || !this.prevBtn || !this.nextBtn) return;
+        if (!slot || !this.cardHost || !this.posEl || !this.sectionEl || !this.titleEl) return;
         this.posEl.textContent = `${this.index + 1} / ${this.slots.length}`;
         this.sectionEl.textContent = slot.section;
         this.sectionEl.toggleAttribute("hidden", slot.section === "");
         this.titleEl.textContent = slot.title;
         this.titleEl.toggleAttribute("hidden", slot.title === "");
-        this.prevBtn.disabled = this.index === 0;
-        this.nextBtn.disabled = this.index === this.slots.length - 1;
         if (this.card) {
             this.removeChild(this.card);
             this.card = null;
@@ -147,7 +122,35 @@ export class ExamPracticeController extends Component {
         this.card = card;
     }
 
+    private onKey = (ev: KeyboardEvent): void => {
+        if (!this.host?.isConnected) return;
+        const view = this.plugin.app.workspace.getActiveViewOfType(MarkdownView);
+        if (!view || view.file?.path !== this.path) return;
+        const target = ev.target;
+        if (target instanceof HTMLTextAreaElement) return;
+        if (target instanceof HTMLInputElement && target.type !== "checkbox") return;
+        if (ev.altKey || ev.ctrlKey || ev.metaKey || ev.shiftKey) return;
+        if (ev.key === "ArrowUp") {
+            ev.preventDefault();
+            ev.stopPropagation();
+            void this.leaveAndMove(-1);
+        } else if (ev.key === "ArrowDown") {
+            ev.preventDefault();
+            ev.stopPropagation();
+            void this.leaveAndMove(1);
+        } else if (ev.key === "ArrowLeft") {
+            ev.preventDefault();
+            ev.stopPropagation();
+            this.card?.stepHorizontal(-1);
+        } else if (ev.key === "ArrowRight") {
+            ev.preventDefault();
+            ev.stopPropagation();
+            this.card?.stepHorizontal(1);
+        }
+    };
+
     private clear(): void {
+        window.removeEventListener("keydown", this.onKey, true);
         if (this.card) {
             this.removeChild(this.card);
             this.card = null;

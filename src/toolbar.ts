@@ -199,7 +199,7 @@ export class EditorToolbarManager {
             cls: `format-hotkeys-toolbar-btn format-hotkeys-exam-practice-btn${isActive ? " exam-practice-active" : ""}`,
             text: isActive ? "✓ 做题模式" : "做题模式",
         });
-        btn.setAttr("aria-label", isActive ? "关闭做题模式" : "开启做题模式，一次只看一道题");
+        btn.setAttr("aria-label", isActive ? "关闭做题模式" : "开启做题模式，一次只看一道题。上下键换题，左右键换横向");
 
         this.plugin.registerDomEvent(btn, "mousedown", (e) => e.preventDefault());
         this.plugin.registerDomEvent(btn, "click", async (e) => {

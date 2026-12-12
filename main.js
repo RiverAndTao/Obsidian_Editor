@@ -7431,7 +7431,7 @@ class EditorToolbarManager {
             cls: `format-hotkeys-toolbar-btn format-hotkeys-exam-practice-btn${isActive ? " exam-practice-active" : ""}`,
             text: isActive ? "✓ 做题模式" : "做题模式",
         });
-        btn.setAttr("aria-label", isActive ? "关闭做题模式" : "开启做题模式，一次只看一道题");
+        btn.setAttr("aria-label", isActive ? "关闭做题模式" : "开启做题模式，一次只看一道题。上下键换题，左右键换横向");
         this.plugin.registerDomEvent(btn, "mousedown", (e) => e.preventDefault());
         this.plugin.registerDomEvent(btn, "click", (e) => __awaiter(this, void 0, void 0, function* () {
             e.preventDefault();
@@ -10038,9 +10038,7 @@ class ExamCardView extends ObsidianApi.MarkdownRenderChild {
                 return;
             }
             if (act === "h")
-                this.step("h");
-            else if (act === "v")
-                this.step("v");
+                this.stepHorizontal(1);
             else if (act === "base")
                 this.step("base");
         };
@@ -10061,17 +10059,6 @@ class ExamCardView extends ObsidianApi.MarkdownRenderChild {
         });
         paintAxisIcon(hBtn, "h");
         this.buttons.set("h", hBtn);
-        const vBtn = axisBar.createEl("button", {
-            attr: {
-                type: "button",
-                "data-act": "v",
-                "data-kind": "axis",
-                "aria-label": "纵向",
-                title: "纵向：还是这个知识点，难度加深",
-            },
-        });
-        paintAxisIcon(vBtn, "v");
-        this.buttons.set("v", vBtn);
         this.tagEl = this.root.createDiv({ cls: "fh-exam-tag" });
         this.stemEl = this.root.createDiv({ cls: "fh-exam-stem" });
         this.stemEl.addEventListener("click", (ev) => {
@@ -10100,16 +10087,23 @@ class ExamCardView extends ObsidianApi.MarkdownRenderChild {
         const doc = this.doc;
         if (!doc || this.saving)
             return;
-        if (act === "h" && !doc.horizontal.length)
-            return;
-        if (act === "v" && !doc.vertical.length)
-            return;
         const dirty = this.finishLiveSync();
         if (act === "base") {
             this.axis = "base";
             this.index = 0;
         }
-        else if (act === "h") {
+        this.open = { answer: false, analysis: false, book: false };
+        if (dirty)
+            void this.persistCaptured();
+        void this.paint();
+    }
+    /** 左键往前一道横向，右键往后一道；尽头绕回原题。 */
+    stepHorizontal(dir) {
+        const doc = this.doc;
+        if (!doc || this.saving || !doc.horizontal.length)
+            return;
+        const dirty = this.finishLiveSync();
+        if (dir > 0) {
             if (this.axis !== "h") {
                 this.axis = "h";
                 this.index = 0;
@@ -10122,12 +10116,12 @@ class ExamCardView extends ObsidianApi.MarkdownRenderChild {
                 this.index = 0;
             }
         }
-        else if (this.axis !== "v") {
-            this.axis = "v";
-            this.index = 0;
+        else if (this.axis !== "h") {
+            this.axis = "h";
+            this.index = doc.horizontal.length - 1;
         }
-        else if (this.index + 1 < doc.vertical.length) {
-            this.index += 1;
+        else if (this.index > 0) {
+            this.index -= 1;
         }
         else {
             this.axis = "base";
@@ -10155,10 +10149,10 @@ class ExamCardView extends ObsidianApi.MarkdownRenderChild {
             const piece = this.current();
             this.stemEl.hidden = false;
             this.syncButtons(doc, piece);
-            const total = this.axis === "h" ? doc.horizontal.length : this.axis === "v" ? doc.vertical.length : 0;
-            const tag = this.axis === "base"
-                ? ""
-                : `${this.axis === "h" ? "横向" : "纵向"} ${this.index + 1}/${total}${piece.label ? " · " + piece.label : ""}`;
+            const total = this.axis === "h" ? doc.horizontal.length : 0;
+            const tag = this.axis === "h"
+                ? `横向 ${this.index + 1}/${total}${piece.label ? " · " + piece.label : ""}`
+                : "";
             this.tagEl.textContent = tag;
             this.tagEl.toggleAttribute("hidden", tag === "");
             if (this.liveField !== "stem") {
@@ -10188,19 +10182,14 @@ class ExamCardView extends ObsidianApi.MarkdownRenderChild {
     }
     syncButtons(doc, piece) {
         const hBtn = this.buttons.get("h");
-        const vBtn = this.buttons.get("v");
         const baseBtn = this.buttons.get("base");
         hBtn.disabled = doc.horizontal.length === 0 || this.saving;
-        vBtn.disabled = doc.vertical.length === 0 || this.saving;
         baseBtn.disabled = this.saving;
         paintAxisIcon(hBtn, "h");
-        paintAxisIcon(vBtn, "v");
         baseBtn.classList.toggle("is-on", this.axis === "base");
         hBtn.classList.toggle("is-on", this.axis === "h");
-        vBtn.classList.toggle("is-on", this.axis === "v");
         baseBtn.setAttribute("aria-pressed", this.axis === "base" ? "true" : "false");
         hBtn.setAttribute("aria-pressed", this.axis === "h" ? "true" : "false");
-        vBtn.setAttribute("aria-pressed", this.axis === "v" ? "true" : "false");
         for (const panel of PANELS) {
             const btn = this.buttons.get(panel.id);
             const has = !!piece[panel.id].trim();
@@ -10609,7 +10598,7 @@ function registerExamCards(plugin) {
     });
 }
 
-/** 做题模式：一次只显示当前笔记里的一道题，用上一题 / 下一题切换。 */
+/** 做题模式：一次只显示一道题。↑↓ 换题，←→ 换这道题的横向变式。 */
 class ExamPracticeController extends ObsidianApi.Component {
     constructor(plugin) {
         super();
@@ -10621,8 +10610,6 @@ class ExamPracticeController extends ObsidianApi.Component {
         this.sectionEl = null;
         this.titleEl = null;
         this.posEl = null;
-        this.prevBtn = null;
-        this.nextBtn = null;
         this.card = null;
         this.slots = [];
         this.index = 0;
@@ -10630,6 +10617,41 @@ class ExamPracticeController extends ObsidianApi.Component {
         this.notePath = "";
         this.token = 0;
         this.memory = new Map();
+        this.onKey = (ev) => {
+            var _a, _b, _c, _d;
+            if (!((_a = this.host) === null || _a === void 0 ? void 0 : _a.isConnected))
+                return;
+            const view = this.plugin.app.workspace.getActiveViewOfType(ObsidianApi.MarkdownView);
+            if (!view || ((_b = view.file) === null || _b === void 0 ? void 0 : _b.path) !== this.path)
+                return;
+            const target = ev.target;
+            if (target instanceof HTMLTextAreaElement)
+                return;
+            if (target instanceof HTMLInputElement && target.type !== "checkbox")
+                return;
+            if (ev.altKey || ev.ctrlKey || ev.metaKey || ev.shiftKey)
+                return;
+            if (ev.key === "ArrowUp") {
+                ev.preventDefault();
+                ev.stopPropagation();
+                void this.leaveAndMove(-1);
+            }
+            else if (ev.key === "ArrowDown") {
+                ev.preventDefault();
+                ev.stopPropagation();
+                void this.leaveAndMove(1);
+            }
+            else if (ev.key === "ArrowLeft") {
+                ev.preventDefault();
+                ev.stopPropagation();
+                (_c = this.card) === null || _c === void 0 ? void 0 : _c.stepHorizontal(-1);
+            }
+            else if (ev.key === "ArrowRight") {
+                ev.preventDefault();
+                ev.stopPropagation();
+                (_d = this.card) === null || _d === void 0 ? void 0 : _d.stepHorizontal(1);
+            }
+        };
     }
     onload() {
         this.registerEvent(this.plugin.app.workspace.on("active-leaf-change", () => this.sync()));
@@ -10697,30 +10719,8 @@ class ExamPracticeController extends ObsidianApi.Component {
         this.titleEl = sheet.createDiv({ cls: "fh-exam-practice-title" });
         this.cardHost = sheet.createDiv({ cls: "fh-exam-practice-card" });
         const nav = this.host.createDiv({ cls: "fh-exam-practice-nav" });
-        this.prevBtn = nav.createEl("button", { text: "上一题", attr: { type: "button" } });
         this.posEl = nav.createSpan({ cls: "fh-exam-practice-pos" });
-        this.nextBtn = nav.createEl("button", { text: "下一题", attr: { type: "button" } });
-        this.prevBtn.addEventListener("click", (ev) => {
-            ev.preventDefault();
-            void this.leaveAndMove(-1);
-        });
-        this.nextBtn.addEventListener("click", (ev) => {
-            ev.preventDefault();
-            void this.leaveAndMove(1);
-        });
-        this.host.addEventListener("keydown", (ev) => {
-            const target = ev.target;
-            if (target instanceof HTMLTextAreaElement || target instanceof HTMLInputElement)
-                return;
-            if (ev.key === "ArrowLeft" || ev.key === "PageUp") {
-                void this.leaveAndMove(-1);
-                ev.preventDefault();
-            }
-            else if (ev.key === "ArrowRight" || ev.key === "PageDown") {
-                void this.leaveAndMove(1);
-                ev.preventDefault();
-            }
-        });
+        window.addEventListener("keydown", this.onKey, true);
         const editor = view.editor;
         (_c = editor.blur) === null || _c === void 0 ? void 0 : _c.call(editor);
         this.showCurrent();
@@ -10739,15 +10739,13 @@ class ExamPracticeController extends ObsidianApi.Component {
     }
     showCurrent() {
         const slot = this.slots[this.index];
-        if (!slot || !this.cardHost || !this.posEl || !this.sectionEl || !this.titleEl || !this.prevBtn || !this.nextBtn)
+        if (!slot || !this.cardHost || !this.posEl || !this.sectionEl || !this.titleEl)
             return;
         this.posEl.textContent = `${this.index + 1} / ${this.slots.length}`;
         this.sectionEl.textContent = slot.section;
         this.sectionEl.toggleAttribute("hidden", slot.section === "");
         this.titleEl.textContent = slot.title;
         this.titleEl.toggleAttribute("hidden", slot.title === "");
-        this.prevBtn.disabled = this.index === 0;
-        this.nextBtn.disabled = this.index === this.slots.length - 1;
         if (this.card) {
             this.removeChild(this.card);
             this.card = null;
@@ -10759,6 +10757,7 @@ class ExamPracticeController extends ObsidianApi.Component {
     }
     clear() {
         var _a, _b, _c;
+        window.removeEventListener("keydown", this.onKey, true);
         if (this.card) {
             this.removeChild(this.card);
             this.card = null;
