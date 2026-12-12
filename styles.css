@@ -2181,7 +2181,7 @@ body.typora-mode-active .markdown-source-view.mod-cm6 .cm-active.fh-term-body {
     background-image: none !important;
 }
 
-/* 真题题卡：原题 / 横向 / 纵向是圆钮，答案 / 解析 / 课本是方钮，后三个跟着当前题型走 */
+/* 真题题卡：原题 / <> / ↑↓ 在题干上方；答案 / 解析 / 课本 / 编辑在题干下方 */
 :is(.markdown-rendered, .markdown-source-view) :is(pre, .cm-preview-code-block, .cm-embed-block):has(.fh-exam) {
     background: transparent;
     border: none;
@@ -2204,6 +2204,10 @@ body.typora-mode-active .markdown-source-view.mod-cm6 .cm-active.fh-term-body {
     align-items: center;
     gap: 0.35em;
     margin: 0 0 0.55em;
+}
+
+.fh-exam-bar.fh-exam-actions {
+    margin: 0.85em 0 0.15em;
 }
 
 .fh-exam-bar button {
@@ -2229,6 +2233,30 @@ body.typora-mode-active .markdown-source-view.mod-cm6 .cm-active.fh-term-body {
 .fh-exam-bar button[data-act="base"] {
     color: var(--text-normal);
     border-color: var(--text-muted);
+}
+
+.fh-exam-bar button[data-act="h"],
+.fh-exam-bar button[data-act="v"] {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 2.5em;
+    padding-left: 0.48em;
+    padding-right: 0.48em;
+}
+
+.fh-exam-axis-icon {
+    display: block;
+    width: 1.35em;
+    height: 0.68em;
+}
+
+.fh-exam-axis-icon path {
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 2.2;
+    stroke-linecap: round;
+    stroke-linejoin: round;
 }
 
 .fh-exam-bar button[data-act="h"] {

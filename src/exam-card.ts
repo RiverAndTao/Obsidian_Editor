@@ -19,6 +19,24 @@ const PANELS: { id: Panel; text: string }[] = [
     { id: "book", text: "课本" },
 ];
 
+/** 横向是左右箭头，纵向是上下箭头，跟按钮文字同色。 */
+function paintAxisIcon(btn: HTMLButtonElement, kind: "h" | "v"): void {
+    btn.textContent = "";
+    const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+    svg.setAttribute("class", "fh-exam-axis-icon");
+    svg.setAttribute("viewBox", "0 0 32 14");
+    svg.setAttribute("aria-hidden", "true");
+    const commands = kind === "h"
+        ? ["M9.2 1.4 2.4 7 9.2 12.6", "M22.8 1.4 29.6 7 22.8 12.6"]
+        : ["M1.6 9.2 8 2.6 14.4 9.2", "M17.6 4.8 24 11.4 30.4 4.8"];
+    for (const d of commands) {
+        const path = document.createElementNS("http://www.w3.org/2000/svg", "path");
+        path.setAttribute("d", d);
+        svg.appendChild(path);
+    }
+    btn.appendChild(svg);
+}
+
 const EDIT_FIELDS: { id: ExamField; text: string }[] = [
     { id: "stem", text: "题目" },
     { id: "answer", text: "答案" },
@@ -101,8 +119,7 @@ export class ExamCardView extends MarkdownRenderChild {
         this.root.addEventListener("pointerdown", (ev) => ev.stopPropagation());
         this.root.addEventListener("mousedown", (ev) => ev.stopPropagation());
         this.root.addEventListener("keydown", (ev) => ev.stopPropagation());
-        const bar = this.root.createDiv({ cls: "fh-exam-bar" });
-        bar.addEventListener("click", (ev) => {
+        const onBarClick = (ev: MouseEvent) => {
             const btn = (ev.target as HTMLElement).closest("button");
             if (!(btn instanceof HTMLButtonElement) || btn.disabled) return;
             ev.preventDefault();
@@ -126,46 +143,65 @@ export class ExamCardView extends MarkdownRenderChild {
             if (act === "h") this.step("h");
             else if (act === "v") this.step("v");
             else if (act === "base") this.step("base");
-        });
+        };
 
-        this.buttons.set("base", bar.createEl("button", {
+        const axisBar = this.root.createDiv({ cls: "fh-exam-bar" });
+        axisBar.addEventListener("click", onBarClick);
+        this.buttons.set("base", axisBar.createEl("button", {
             text: "原题",
             attr: { type: "button", "data-act": "base", "data-kind": "axis", title: "回到这道题本身" },
         }));
-        this.buttons.set("h", bar.createEl("button", {
-            text: "横向",
-            attr: { type: "button", "data-act": "h", "data-kind": "axis", title: "同一难度：换条件，或换成另一种算法" },
-        }));
-        this.buttons.set("v", bar.createEl("button", {
-            text: "纵向",
-            attr: { type: "button", "data-act": "v", "data-kind": "axis", title: "还是这个知识点，难度加深" },
-        }));
-        bar.createSpan({ cls: "fh-exam-sep" });
+        const hBtn = axisBar.createEl("button", {
+            attr: {
+                type: "button",
+                "data-act": "h",
+                "data-kind": "axis",
+                "aria-label": "横向",
+                title: "横向：同一难度，换条件或换成另一种算法",
+            },
+        });
+        paintAxisIcon(hBtn, "h");
+        this.buttons.set("h", hBtn);
+        const vBtn = axisBar.createEl("button", {
+            attr: {
+                type: "button",
+                "data-act": "v",
+                "data-kind": "axis",
+                "aria-label": "纵向",
+                title: "纵向：还是这个知识点，难度加深",
+            },
+        });
+        paintAxisIcon(vBtn, "v");
+        this.buttons.set("v", vBtn);
+
+        this.tagEl = this.root.createDiv({ cls: "fh-exam-tag" });
+        this.stemEl = this.root.createDiv({ cls: "fh-exam-stem" });
+        this.editHost = this.root.createDiv({ cls: "fh-exam-editor" });
+        this.editHost.hidden = true;
+
+        const actionBar = this.root.createDiv({ cls: "fh-exam-bar fh-exam-actions" });
+        actionBar.addEventListener("click", onBarClick);
         for (const panel of PANELS) {
-            this.buttons.set(panel.id, bar.createEl("button", {
+            this.buttons.set(panel.id, actionBar.createEl("button", {
                 text: panel.text,
                 attr: { type: "button", "data-act": panel.id, "data-kind": "reveal" },
             }));
         }
-        bar.createSpan({ cls: "fh-exam-sep" });
-        this.buttons.set("edit", bar.createEl("button", {
+        actionBar.createSpan({ cls: "fh-exam-sep" });
+        this.buttons.set("edit", actionBar.createEl("button", {
             text: "编辑",
             attr: { type: "button", "data-act": "edit", "data-kind": "tool", title: "改题目、答案、解析和课本，并写回隐藏文件" },
         }));
-        this.buttons.set("cancel", bar.createEl("button", {
+        this.buttons.set("cancel", actionBar.createEl("button", {
             text: "取消",
             attr: { type: "button", "data-act": "cancel", "data-kind": "tool", hidden: "hidden" },
         }));
 
-        this.tagEl = this.root.createDiv({ cls: "fh-exam-tag" });
-        this.stemEl = this.root.createDiv({ cls: "fh-exam-stem" });
         this.panelEls = {
             answer: this.root.createDiv({ cls: "fh-exam-panel", attr: { "data-panel": "answer" } }),
             analysis: this.root.createDiv({ cls: "fh-exam-panel", attr: { "data-panel": "analysis" } }),
             book: this.root.createDiv({ cls: "fh-exam-panel", attr: { "data-panel": "book" } }),
         };
-        this.editHost = this.root.createDiv({ cls: "fh-exam-editor" });
-        this.editHost.hidden = true;
     }
 
     private step(act: Axis): void {
@@ -250,8 +286,8 @@ export class ExamCardView extends MarkdownRenderChild {
         const baseBtn = this.buttons.get("base")!;
         hBtn.disabled = doc.horizontal.length === 0;
         vBtn.disabled = doc.vertical.length === 0;
-        hBtn.textContent = "横向";
-        vBtn.textContent = "纵向";
+        paintAxisIcon(hBtn, "h");
+        paintAxisIcon(vBtn, "v");
         baseBtn.classList.toggle("is-on", this.axis === "base");
         hBtn.classList.toggle("is-on", this.axis === "h");
         vBtn.classList.toggle("is-on", this.axis === "v");
