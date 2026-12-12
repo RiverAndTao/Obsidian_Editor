@@ -107,6 +107,8 @@ export class ExamCardView extends MarkdownRenderChild {
     private skipReload = false;
     private savedText = "";
     private saveQueue: Promise<void> = Promise.resolve();
+    private toolsBtn!: HTMLButtonElement;
+    private static toolsHidden = false;
 
     constructor(
         containerEl: HTMLElement,
@@ -176,12 +178,27 @@ export class ExamCardView extends MarkdownRenderChild {
                 void this.togglePanel(act);
                 return;
             }
+            if (act === "tools") {
+                ExamCardView.toolsHidden = !ExamCardView.toolsHidden;
+                window.dispatchEvent(new CustomEvent("fh-exam-tools"));
+                return;
+            }
             if (act === "h") this.stepHorizontal(1);
             else if (act === "base") this.step("base");
         };
+        window.addEventListener("fh-exam-tools", this.onTools);
+        this.register(() => window.removeEventListener("fh-exam-tools", this.onTools));
 
         const axisBar = this.root.createDiv({ cls: "fh-exam-bar" });
         axisBar.addEventListener("click", onBarClick);
+        this.toolsBtn = axisBar.createEl("button", {
+            attr: {
+                type: "button",
+                "data-act": "tools",
+                "data-kind": "tool",
+                title: "隐藏原题、横向、答案、解析、课本",
+            },
+        });
         this.buttons.set("base", axisBar.createEl("button", {
             text: "原题",
             attr: { type: "button", "data-act": "base", "data-kind": "axis", title: "回到这道题本身" },
@@ -222,6 +239,19 @@ export class ExamCardView extends MarkdownRenderChild {
         for (const panel of PANELS) {
             this.panelEls[panel.id].addEventListener("click", (ev) => this.onSurfaceClick(ev, panel.id));
         }
+        this.applyTools();
+    }
+
+    private onTools = (): void => {
+        this.applyTools();
+    };
+
+    private applyTools(): void {
+        const hidden = ExamCardView.toolsHidden;
+        this.root.classList.toggle("is-tools-hidden", hidden);
+        this.toolsBtn.textContent = hidden ? "显示" : "隐藏";
+        this.toolsBtn.title = hidden ? "显示功能按钮" : "隐藏功能按钮";
+        this.toolsBtn.setAttribute("aria-pressed", hidden ? "true" : "false");
     }
 
     private step(act: "base"): void {

@@ -2213,6 +2213,14 @@ body.typora-mode-active .markdown-source-view.mod-cm6 .cm-active.fh-term-body {
     margin: 1.7em 0 0.15em;
 }
 
+.fh-exam.is-tools-hidden .fh-exam-bar button:not([data-act="tools"]) {
+    display: none;
+}
+
+.fh-exam.is-tools-hidden .fh-exam-actions {
+    display: none;
+}
+
 .fh-exam-bar button {
     appearance: none;
     font: inherit;
