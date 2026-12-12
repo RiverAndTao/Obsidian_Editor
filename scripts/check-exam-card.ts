@@ -1,4 +1,4 @@
-import { examFilePath, isInlineExam, listExamSlots, maskStem, parseExam, serializeExam } from "../src/exam-parse";
+import { examFilePath, isInlineExam, listExamSlots, maskStem, parseExam, serializeExam, setStemChoice } from "../src/exam-parse";
 
 function assert(cond: boolean, message: string): void {
     if (!cond) throw new Error(message);
@@ -65,6 +65,10 @@ assert(doc.horizontal[1].stem === "第二道横向", "第二道横向题干");
 assert(doc.vertical.length === 1 && doc.vertical[0].label === "加深", "一道纵向");
 assert(doc.vertical[0].book === "纵向课本", "纵向课本");
 assert(maskStem(doc.base.stem).includes("[ ] A.") && !maskStem(doc.base.stem).includes("[x]"), "题干去掉勾选");
+const chosen = setStemChoice("- [ ] A. 一\n- [x] B. 二\n- [ ] C. 三", 0, true);
+assert(chosen === "- [x] A. 一\n- [ ] B. 二\n- [ ] C. 三", "点 A 只保留 A");
+const cleared = setStemChoice(chosen, 0, false);
+assert(cleared === "- [ ] A. 一\n- [ ] B. 二\n- [ ] C. 三", "再点一次取消");
 assert(!isInlineExam("q01\n"), "题号不是内嵌题");
 assert(isInlineExam(sample), "带标记的是内嵌题");
 

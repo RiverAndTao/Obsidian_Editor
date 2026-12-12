@@ -9745,9 +9745,28 @@ function emptyPiece(label) {
 function trimBlock(text) {
     return text.replace(/^\n+/, "").replace(/\s+$/, "");
 }
-/** 题干里的勾选会把答案露出来，显示前一律改成未勾选。 */
-function maskStem(stem) {
-    return stem.replace(/^(\s*(?:[-*+]|\d+[.)])\s*)\[[xX]\]/gm, "$1[ ]");
+const TASK_LINE = /^(\s*(?:[-*+]|\d+[.)])\s*)\[[ xX]\](.*)$/;
+/** 单项选择：同一组连续选项里只保留点中的那一项；再点一次则取消。 */
+function setStemChoice(stem, optionIndex, on) {
+    const lines = stem.split("\n");
+    const taskAt = [];
+    for (let i = 0; i < lines.length; i++) {
+        if (TASK_LINE.test(lines[i]))
+            taskAt.push(i);
+    }
+    if (optionIndex < 0 || optionIndex >= taskAt.length)
+        return stem;
+    let start = optionIndex;
+    let end = optionIndex;
+    while (start > 0 && taskAt[start] === taskAt[start - 1] + 1)
+        start--;
+    while (end + 1 < taskAt.length && taskAt[end + 1] === taskAt[end] + 1)
+        end++;
+    for (let n = start; n <= end; n++) {
+        const checked = on && n === optionIndex;
+        lines[taskAt[n]] = lines[taskAt[n]].replace(TASK_LINE, (_m, pre, rest) => `${pre}[${checked ? "x" : " "}]${rest}`);
+    }
+    return lines.join("\n");
 }
 function parseExam(source) {
     var _a;
@@ -10156,7 +10175,7 @@ class ExamCardView extends ObsidianApi.MarkdownRenderChild {
             this.tagEl.textContent = tag;
             this.tagEl.toggleAttribute("hidden", tag === "");
             if (this.liveField !== "stem") {
-                yield this.fill(this.stemEl, maskStem(piece.stem) || "（这道变式还没有题干）", token);
+                yield this.fill(this.stemEl, piece.stem || "（这道变式还没有题干）", token);
                 if (token !== this.paintToken || this.dead)
                     return;
             }
@@ -10198,9 +10217,9 @@ class ExamCardView extends ObsidianApi.MarkdownRenderChild {
             btn.setAttribute("aria-expanded", this.open[panel.id] ? "true" : "false");
         }
     }
-    /** 单项选择：点某一项就勾上它，并清掉同一组里的其他勾。不写回题目文件。 */
+    /** 单项选择：点某一项就勾上它，并清掉同一组里的其他勾，写回这道题。 */
     pickChoice(ev) {
-        if (this.liveField === "stem")
+        if (this.liveField === "stem" || !this.doc)
             return false;
         const target = ev.target;
         if (!(target instanceof Element))
@@ -10215,18 +10234,30 @@ class ExamCardView extends ObsidianApi.MarkdownRenderChild {
         const selected = window.getSelection();
         if (!clickedBox && selected && !selected.isCollapsed)
             return false;
+        const items = Array.from(this.stemEl.querySelectorAll(".task-list-item"));
+        const optionIndex = items.indexOf(item);
+        if (optionIndex < 0)
+            return false;
         const turnOn = clickedBox ? box.checked : !box.checked;
         ev.preventDefault();
         ev.stopPropagation();
+        const piece = this.current();
+        piece.stem = setStemChoice(piece.stem, optionIndex, turnOn);
+        void this.persistCaptured();
         const list = item.parentElement;
         window.setTimeout(() => {
             if (!(list === null || list === void 0 ? void 0 : list.isConnected))
                 return;
-            for (const input of Array.from(list.querySelectorAll(":scope > .task-list-item input[type='checkbox']"))) {
+            for (const el of Array.from(list.querySelectorAll(":scope > .task-list-item"))) {
+                if (!(el instanceof HTMLElement))
+                    continue;
+                const on = el === item && turnOn;
+                el.classList.toggle("is-checked", on);
+                el.setAttribute("data-task", on ? "x" : " ");
+                const input = el.querySelector("input[type='checkbox']");
                 if (input instanceof HTMLInputElement)
-                    input.checked = false;
+                    input.checked = on;
             }
-            box.checked = turnOn;
         }, 0);
         return true;
     }

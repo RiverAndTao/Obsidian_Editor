@@ -2453,6 +2453,14 @@ body.typora-mode-active .markdown-source-view.mod-cm6 .cm-active.fh-term-body {
     cursor: pointer;
 }
 
+.fh-exam .task-list-item.is-checked,
+.fh-exam .task-list-item[data-task="x"],
+.fh-exam .task-list-item[data-task="X"],
+.fh-exam .task-list-item:has(input.task-list-item-checkbox:checked) {
+    color: var(--checklist-done-color, var(--text-muted));
+    text-decoration: var(--checklist-done-decoration, line-through);
+}
+
 .fh-exam-live {
     display: block;
     width: 100%;

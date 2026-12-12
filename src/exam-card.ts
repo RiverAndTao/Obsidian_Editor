@@ -2,8 +2,8 @@ import { Component, MarkdownRenderer, MarkdownRenderChild, normalizePath, Notice
 import {
     examFilePath,
     isInlineExam,
-    maskStem,
     parseExam,
+    setStemChoice,
     serializeExam,
     type ExamDoc,
     type ExamField,
@@ -287,7 +287,7 @@ export class ExamCardView extends MarkdownRenderChild {
         this.tagEl.textContent = tag;
         this.tagEl.toggleAttribute("hidden", tag === "");
         if (this.liveField !== "stem") {
-            await this.fill(this.stemEl, maskStem(piece.stem) || "（这道变式还没有题干）", token);
+            await this.fill(this.stemEl, piece.stem || "（这道变式还没有题干）", token);
             if (token !== this.paintToken || this.dead) return;
         }
         for (const panel of PANELS) {
@@ -327,9 +327,9 @@ export class ExamCardView extends MarkdownRenderChild {
         }
     }
 
-    /** 单项选择：点某一项就勾上它，并清掉同一组里的其他勾。不写回题目文件。 */
+    /** 单项选择：点某一项就勾上它，并清掉同一组里的其他勾，写回这道题。 */
     private pickChoice(ev: MouseEvent): boolean {
-        if (this.liveField === "stem") return false;
+        if (this.liveField === "stem" || !this.doc) return false;
         const target = ev.target;
         if (!(target instanceof Element)) return false;
         const item = target.closest(".task-list-item");
@@ -339,16 +339,26 @@ export class ExamCardView extends MarkdownRenderChild {
         const clickedBox = target instanceof HTMLInputElement || !!target.closest("input[type='checkbox']");
         const selected = window.getSelection();
         if (!clickedBox && selected && !selected.isCollapsed) return false;
+        const items = Array.from(this.stemEl.querySelectorAll(".task-list-item"));
+        const optionIndex = items.indexOf(item);
+        if (optionIndex < 0) return false;
         const turnOn = clickedBox ? box.checked : !box.checked;
         ev.preventDefault();
         ev.stopPropagation();
+        const piece = this.current();
+        piece.stem = setStemChoice(piece.stem, optionIndex, turnOn);
+        void this.persistCaptured();
         const list = item.parentElement;
         window.setTimeout(() => {
             if (!list?.isConnected) return;
-            for (const input of Array.from(list.querySelectorAll(":scope > .task-list-item input[type='checkbox']"))) {
-                if (input instanceof HTMLInputElement) input.checked = false;
+            for (const el of Array.from(list.querySelectorAll(":scope > .task-list-item"))) {
+                if (!(el instanceof HTMLElement)) continue;
+                const on = el === item && turnOn;
+                el.classList.toggle("is-checked", on);
+                el.setAttribute("data-task", on ? "x" : " ");
+                const input = el.querySelector("input[type='checkbox']");
+                if (input instanceof HTMLInputElement) input.checked = on;
             }
-            box.checked = turnOn;
         }, 0);
         return true;
     }

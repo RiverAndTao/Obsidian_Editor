@@ -29,6 +29,27 @@ export function maskStem(stem: string): string {
     return stem.replace(/^(\s*(?:[-*+]|\d+[.)])\s*)\[[xX]\]/gm, "$1[ ]");
 }
 
+const TASK_LINE = /^(\s*(?:[-*+]|\d+[.)])\s*)\[[ xX]\](.*)$/;
+
+/** 单项选择：同一组连续选项里只保留点中的那一项；再点一次则取消。 */
+export function setStemChoice(stem: string, optionIndex: number, on: boolean): string {
+    const lines = stem.split("\n");
+    const taskAt: number[] = [];
+    for (let i = 0; i < lines.length; i++) {
+        if (TASK_LINE.test(lines[i])) taskAt.push(i);
+    }
+    if (optionIndex < 0 || optionIndex >= taskAt.length) return stem;
+    let start = optionIndex;
+    let end = optionIndex;
+    while (start > 0 && taskAt[start] === taskAt[start - 1] + 1) start--;
+    while (end + 1 < taskAt.length && taskAt[end + 1] === taskAt[end] + 1) end++;
+    for (let n = start; n <= end; n++) {
+        const checked = on && n === optionIndex;
+        lines[taskAt[n]] = lines[taskAt[n]].replace(TASK_LINE, (_m, pre: string, rest: string) => `${pre}[${checked ? "x" : " "}]${rest}`);
+    }
+    return lines.join("\n");
+}
+
 export function parseExam(source: string): ExamDoc {
     const base = emptyPiece("原题");
     const horizontal: ExamPiece[] = [];
