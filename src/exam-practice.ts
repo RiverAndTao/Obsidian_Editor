@@ -85,13 +85,13 @@ export class ExamPracticeController extends Component {
 
         this.host = sourceView.createDiv({ cls: "fh-exam-practice" });
         const sheet = this.host.createDiv({ cls: "fh-exam-practice-sheet" });
-        const nav = sheet.createDiv({ cls: "fh-exam-practice-nav" });
-        this.prevBtn = nav.createEl("button", { text: "上一题", attr: { type: "button" } });
-        this.posEl = nav.createSpan({ cls: "fh-exam-practice-pos" });
-        this.nextBtn = nav.createEl("button", { text: "下一题", attr: { type: "button" } });
         this.sectionEl = sheet.createDiv({ cls: "fh-exam-practice-kicker" });
         this.titleEl = sheet.createDiv({ cls: "fh-exam-practice-title" });
         this.cardHost = sheet.createDiv({ cls: "fh-exam-practice-card" });
+        const nav = this.host.createDiv({ cls: "fh-exam-practice-nav" });
+        this.prevBtn = nav.createEl("button", { text: "上一题", attr: { type: "button" } });
+        this.posEl = nav.createSpan({ cls: "fh-exam-practice-pos" });
+        this.nextBtn = nav.createEl("button", { text: "下一题", attr: { type: "button" } });
 
         this.prevBtn.addEventListener("click", (ev) => {
             ev.preventDefault();

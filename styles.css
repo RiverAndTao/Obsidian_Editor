@@ -2508,25 +2508,30 @@ body.typora-mode-active .markdown-source-view.mod-cm6 .cm-active.fh-term-body {
 .fh-exam-practice {
     position: absolute;
     z-index: 1;
-    inset: 0 0 72px 0;
-    overflow: auto;
+    inset: 0;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
     background: var(--background-primary);
-    padding: 1.2em 1.4em 2em;
 }
 
 .fh-exam-practice-sheet {
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow: auto;
     width: min(100%, var(--typora-content-width, 860px));
     margin: 0 auto;
+    padding: 1.2em 1.4em 1.6em;
+    box-sizing: border-box;
 }
 
 .fh-exam-practice-nav {
-    position: sticky;
-    top: 0;
-    z-index: 2;
+    flex: none;
     display: flex;
     align-items: center;
+    justify-content: center;
     gap: 0.55em;
-    padding: 0.15em 0 0.85em;
+    padding: 0.7em 1.4em 0.95em;
     background: var(--background-primary);
 }
 
