@@ -152,8 +152,8 @@ body.typora-mode-active .markdown-source-view.mod-cm6 .typora-html-colored {
 
 body.typora-mode-active .markdown-rendered font,
 body.typora-mode-active .markdown-preview-view font,
-body.typora-mode-active .markdown-source-view.mod-cm6 .cm-html-embed:not(:has(table)):not(:has(.callout)),
-body.typora-mode-active .markdown-source-view.mod-cm6 .cm-embed-block:not(:has(table)):not(.cm-table-widget):not(.image-embed):not(.cm-callout):not(:has(.callout)) {
+body.typora-mode-active .markdown-source-view.mod-cm6 .cm-html-embed:not(:has(table)):not(:has(.callout)):not(:has(.fh-exam)),
+body.typora-mode-active .markdown-source-view.mod-cm6 .cm-embed-block:not(:has(table)):not(.cm-table-widget):not(.image-embed):not(.cm-callout):not(:has(.callout)):not(:has(.fh-exam)) {
     /* 行内 HTML（如 <font>）必须留在正文流里，否则会几个字就断行。callout 仍按整块排，不要被收成行内。 */
     display: inline !important;
     width: auto !important;
@@ -2183,6 +2183,9 @@ body.typora-mode-active .markdown-source-view.mod-cm6 .cm-active.fh-term-body {
 
 /* 真题题卡：原题 / <> / ↑↓ 在题干上方；答案 / 解析 / 课本 / 编辑在题干下方 */
 :is(.markdown-rendered, .markdown-source-view) :is(pre, .cm-preview-code-block, .cm-embed-block):has(.fh-exam) {
+    display: block !important;
+    width: 100% !important;
+    max-width: 100% !important;
     background: transparent;
     border: none;
     box-shadow: none;
@@ -2415,6 +2418,10 @@ body.typora-mode-active .markdown-source-view.mod-cm6 .cm-active.fh-term-body {
     border-left: 2px solid var(--background-modifier-border);
 }
 
+.fh-exam-panel:not([hidden]) {
+    min-height: 1.6em;
+}
+
 .fh-exam-panel[data-panel="answer"] {
     border-left-color: #1f6b45;
 }
@@ -2427,9 +2434,35 @@ body.typora-mode-active .markdown-source-view.mod-cm6 .cm-active.fh-term-body {
     border-left-color: #3d5c56;
 }
 
-.fh-exam-panel[data-panel="book"] img {
-    max-width: min(100%, 520px);
-    height: auto;
+.fh-exam img {
+    display: block !important;
+    width: auto !important;
+    max-width: min(100%, 640px) !important;
+    height: auto !important;
+    margin: 0.45em auto !important;
+    position: static !important;
+    float: none !important;
+}
+
+.fh-exam-live {
+    display: block;
+    width: 100%;
+    box-sizing: border-box;
+    margin: 0.15em 0;
+    padding: 0.15em 0.2em;
+    border: none;
+    border-radius: 4px;
+    resize: none;
+    overflow: hidden;
+    background: transparent;
+    color: inherit;
+    font: inherit;
+    line-height: inherit;
+}
+
+.fh-exam-live:focus {
+    outline: none;
+    background: var(--background-modifier-hover);
 }
 
 .fh-exam-error {

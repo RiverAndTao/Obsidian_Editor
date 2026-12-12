@@ -9885,12 +9885,60 @@ function paintAxisIcon(btn, kind) {
     }
     btn.appendChild(svg);
 }
-const EDIT_FIELDS = [
-    { id: "stem", text: "题目" },
-    { id: "answer", text: "答案" },
-    { id: "analysis", text: "解析" },
-    { id: "book", text: "课本" },
-];
+const IMAGE_EXT = /\.(?:png|jpe?g|gif|webp|bmp|svg)$/i;
+const IMAGE_TOKEN = /!\[\[([^\]\n]+)\]\]|!\[([^\]]*)\]\(([^)\n]+)\)/g;
+/** `![[图.jpg|520]]` 里取出路径和宽度。不是图片的嵌入保持原样。 */
+function wikiImageTarget(inner) {
+    var _a;
+    const pipe = inner.indexOf("|");
+    const path = (pipe >= 0 ? inner.slice(0, pipe) : inner).split("#")[0].trim();
+    if (!IMAGE_EXT.test(path.split("?")[0]))
+        return null;
+    const alias = pipe >= 0 ? inner.slice(pipe + 1).trim() : "";
+    const width = (_a = alias.match(/^(\d+)(?:x\d+)?$/)) === null || _a === void 0 ? void 0 : _a[1];
+    return { path, width };
+}
+function replaceImageMarkers(root, images) {
+    var _a, _b;
+    const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+    const nodes = [];
+    let current = walker.nextNode();
+    while (current) {
+        nodes.push(current);
+        current = walker.nextNode();
+    }
+    for (const text of nodes) {
+        const value = (_a = text.nodeValue) !== null && _a !== void 0 ? _a : "";
+        if (!value.includes("⟦fhimg:"))
+            continue;
+        const frag = document.createDocumentFragment();
+        const re = /⟦fhimg:(\d+)⟧/g;
+        let last = 0;
+        let matched = false;
+        let found = re.exec(value);
+        while (found) {
+            matched = true;
+            if (found.index > last)
+                frag.append(value.slice(last, found.index));
+            const info = images.get(found[1]);
+            if (info) {
+                const img = document.createElement("img");
+                img.src = info.src;
+                img.alt = "";
+                if (info.width)
+                    img.style.width = `${info.width}px`;
+                frag.append(img);
+            }
+            last = found.index + found[0].length;
+            found = re.exec(value);
+        }
+        if (!matched)
+            continue;
+        if (last < value.length)
+            frag.append(value.slice(last));
+        (_b = text.parentNode) === null || _b === void 0 ? void 0 : _b.replaceChild(frag, text);
+    }
+}
 class ExamCardView extends ObsidianApi.MarkdownRenderChild {
     constructor(containerEl, app, source, sourcePath) {
         super(containerEl);
@@ -9905,13 +9953,23 @@ class ExamCardView extends ObsidianApi.MarkdownRenderChild {
         this.paintToken = 0;
         this.parts = new Map();
         this.buttons = new Map();
-        this.editing = false;
         this.saving = false;
         this.storePath = null;
-        this.areas = new Map();
+        this.liveField = null;
+        this.liveHost = null;
+        this.saveTimer = 0;
+        this.skipReload = false;
+        this.savedText = "";
+        this.saveQueue = Promise.resolve();
         this.onExamSaved = (ev) => {
             const detail = ev.detail;
-            if (detail !== this.storePath || this.editing || this.saving || this.dead)
+            if (detail !== this.storePath || this.dead)
+                return;
+            if (this.skipReload) {
+                this.skipReload = false;
+                return;
+            }
+            if (this.liveField || this.saving)
                 return;
             void this.reloadFromDisk();
         };
@@ -9921,6 +9979,7 @@ class ExamCardView extends ObsidianApi.MarkdownRenderChild {
     }
     onunload() {
         this.dead = true;
+        window.clearTimeout(this.saveTimer);
     }
     mount() {
         return __awaiter(this, void 0, void 0, function* () {
@@ -9934,6 +9993,7 @@ class ExamCardView extends ObsidianApi.MarkdownRenderChild {
                 if (this.dead)
                     return;
                 this.doc = parseExam(text);
+                this.savedText = serializeExam(this.doc);
             }
             catch (err) {
                 this.showError(err instanceof Error ? err.message : "题目没有读出来");
@@ -9973,22 +10033,8 @@ class ExamCardView extends ObsidianApi.MarkdownRenderChild {
             ev.preventDefault();
             ev.stopPropagation();
             const act = btn.dataset.act;
-            if (this.editing && (act === "answer" || act === "analysis" || act === "book"))
-                return;
             if (act === "answer" || act === "analysis" || act === "book") {
-                this.open[act] = !this.open[act];
-                void this.paint();
-                return;
-            }
-            if (act === "edit") {
-                if (this.editing)
-                    void this.saveEdit();
-                else
-                    this.startEdit();
-                return;
-            }
-            if (act === "cancel") {
-                void this.cancelEdit();
+                void this.togglePanel(act);
                 return;
             }
             if (act === "h")
@@ -10028,8 +10074,7 @@ class ExamCardView extends ObsidianApi.MarkdownRenderChild {
         this.buttons.set("v", vBtn);
         this.tagEl = this.root.createDiv({ cls: "fh-exam-tag" });
         this.stemEl = this.root.createDiv({ cls: "fh-exam-stem" });
-        this.editHost = this.root.createDiv({ cls: "fh-exam-editor" });
-        this.editHost.hidden = true;
+        this.stemEl.addEventListener("click", (ev) => this.onSurfaceClick(ev, "stem"));
         const actionBar = this.root.createDiv({ cls: "fh-exam-bar fh-exam-actions" });
         actionBar.addEventListener("click", onBarClick);
         for (const panel of PANELS) {
@@ -10038,34 +10083,29 @@ class ExamCardView extends ObsidianApi.MarkdownRenderChild {
                 attr: { type: "button", "data-act": panel.id, "data-kind": "reveal" },
             }));
         }
-        actionBar.createSpan({ cls: "fh-exam-sep" });
-        this.buttons.set("edit", actionBar.createEl("button", {
-            text: "编辑",
-            attr: { type: "button", "data-act": "edit", "data-kind": "tool", title: "改题目、答案、解析和课本，并写回隐藏文件" },
-        }));
-        this.buttons.set("cancel", actionBar.createEl("button", {
-            text: "取消",
-            attr: { type: "button", "data-act": "cancel", "data-kind": "tool", hidden: "hidden" },
-        }));
         this.panelEls = {
             answer: this.root.createDiv({ cls: "fh-exam-panel", attr: { "data-panel": "answer" } }),
             analysis: this.root.createDiv({ cls: "fh-exam-panel", attr: { "data-panel": "analysis" } }),
             book: this.root.createDiv({ cls: "fh-exam-panel", attr: { "data-panel": "book" } }),
         };
+        for (const panel of PANELS) {
+            this.panelEls[panel.id].addEventListener("click", (ev) => this.onSurfaceClick(ev, panel.id));
+        }
     }
     step(act) {
         const doc = this.doc;
         if (!doc || this.saving)
             return;
-        if (this.editing)
-            this.captureEdit();
+        if (act === "h" && !doc.horizontal.length)
+            return;
+        if (act === "v" && !doc.vertical.length)
+            return;
+        const dirty = this.finishLiveSync();
         if (act === "base") {
             this.axis = "base";
             this.index = 0;
         }
         else if (act === "h") {
-            if (!doc.horizontal.length)
-                return;
             if (this.axis !== "h") {
                 this.axis = "h";
                 this.index = 0;
@@ -10077,9 +10117,6 @@ class ExamCardView extends ObsidianApi.MarkdownRenderChild {
                 this.axis = "base";
                 this.index = 0;
             }
-        }
-        else if (!doc.vertical.length) {
-            return;
         }
         else if (this.axis !== "v") {
             this.axis = "v";
@@ -10093,11 +10130,8 @@ class ExamCardView extends ObsidianApi.MarkdownRenderChild {
             this.index = 0;
         }
         this.open = { answer: false, analysis: false, book: false };
-        if (this.editing) {
-            this.fillEditors();
-            this.syncButtons(doc, this.current());
-            return;
-        }
+        if (dirty)
+            void this.persistCaptured();
         void this.paint();
     }
     current() {
@@ -10111,12 +10145,11 @@ class ExamCardView extends ObsidianApi.MarkdownRenderChild {
     paint() {
         return __awaiter(this, void 0, void 0, function* () {
             const doc = this.doc;
-            if (!doc || this.dead || this.editing)
+            if (!doc || this.dead)
                 return;
             const token = ++this.paintToken;
             const piece = this.current();
             this.stemEl.hidden = false;
-            this.editHost.hidden = true;
             this.syncButtons(doc, piece);
             const total = this.axis === "h" ? doc.horizontal.length : this.axis === "v" ? doc.vertical.length : 0;
             const tag = this.axis === "base"
@@ -10124,16 +10157,21 @@ class ExamCardView extends ObsidianApi.MarkdownRenderChild {
                 : `${this.axis === "h" ? "横向" : "纵向"} ${this.index + 1}/${total}${piece.label ? " · " + piece.label : ""}`;
             this.tagEl.textContent = tag;
             this.tagEl.toggleAttribute("hidden", tag === "");
-            yield this.fill(this.stemEl, maskStem(piece.stem) || "（这道变式还没有题干）", token);
-            if (token !== this.paintToken || this.dead)
-                return;
+            if (this.liveField !== "stem") {
+                yield this.fill(this.stemEl, maskStem(piece.stem) || "（这道变式还没有题干）", token);
+                if (token !== this.paintToken || this.dead)
+                    return;
+            }
             for (const panel of PANELS) {
                 const el = this.panelEls[panel.id];
-                const text = piece[panel.id];
-                const show = this.open[panel.id] && !!text.trim();
+                if (this.liveField === panel.id) {
+                    el.hidden = false;
+                    continue;
+                }
+                const show = this.open[panel.id];
                 el.toggleAttribute("hidden", !show);
                 if (show) {
-                    yield this.fill(el, text, token);
+                    yield this.fill(el, piece[panel.id], token);
                 }
                 else {
                     this.dropPart(el);
@@ -10148,8 +10186,9 @@ class ExamCardView extends ObsidianApi.MarkdownRenderChild {
         const hBtn = this.buttons.get("h");
         const vBtn = this.buttons.get("v");
         const baseBtn = this.buttons.get("base");
-        hBtn.disabled = doc.horizontal.length === 0;
-        vBtn.disabled = doc.vertical.length === 0;
+        hBtn.disabled = doc.horizontal.length === 0 || this.saving;
+        vBtn.disabled = doc.vertical.length === 0 || this.saving;
+        baseBtn.disabled = this.saving;
         paintAxisIcon(hBtn, "h");
         paintAxisIcon(vBtn, "v");
         baseBtn.classList.toggle("is-on", this.axis === "base");
@@ -10161,112 +10200,186 @@ class ExamCardView extends ObsidianApi.MarkdownRenderChild {
         for (const panel of PANELS) {
             const btn = this.buttons.get(panel.id);
             const has = !!piece[panel.id].trim();
-            btn.disabled = this.editing || !has;
-            btn.classList.toggle("is-on", !this.editing && has && this.open[panel.id]);
-            btn.setAttribute("aria-expanded", !this.editing && has && this.open[panel.id] ? "true" : "false");
+            btn.classList.toggle("is-on", this.open[panel.id]);
+            btn.classList.toggle("is-empty", !has);
+            btn.setAttribute("aria-expanded", this.open[panel.id] ? "true" : "false");
         }
-        const editBtn = this.buttons.get("edit");
-        const cancelBtn = this.buttons.get("cancel");
-        editBtn.textContent = this.saving ? "保存中" : this.editing ? "保存" : "编辑";
-        editBtn.disabled = this.saving;
-        editBtn.classList.toggle("is-on", this.editing);
-        cancelBtn.hidden = !this.editing || this.saving;
-        hBtn.disabled = doc.horizontal.length === 0 || this.saving;
-        vBtn.disabled = doc.vertical.length === 0 || this.saving;
-        baseBtn.disabled = this.saving;
     }
-    startEdit() {
-        var _a;
-        if (!this.doc || this.saving)
+    onSurfaceClick(ev, field) {
+        if (this.liveField === field)
             return;
-        this.editing = true;
-        this.stemEl.hidden = true;
-        for (const panel of PANELS)
-            this.panelEls[panel.id].hidden = true;
-        this.editHost.hidden = false;
-        this.fillEditors();
-        this.syncButtons(this.doc, this.current());
-        (_a = this.areas.get("stem")) === null || _a === void 0 ? void 0 : _a.focus();
+        const target = ev.target;
+        if (!(target instanceof Element) || target.closest("a, button, textarea, img"))
+            return;
+        const selected = window.getSelection();
+        if (selected && !selected.isCollapsed)
+            return;
+        ev.preventDefault();
+        void this.beginLive(field);
     }
-    fillEditors() {
-        const piece = this.current();
-        this.editHost.empty();
-        this.areas.clear();
-        for (const field of EDIT_FIELDS) {
-            const label = this.editHost.createEl("label", { text: field.text });
-            const area = this.editHost.createEl("textarea", {
-                attr: { "data-field": field.id, rows: field.id === "stem" ? "10" : "5" },
-            });
-            area.value = piece[field.id];
-            label.appendChild(area);
-            this.areas.set(field.id, area);
-        }
-    }
-    captureEdit() {
-        const piece = this.current();
-        for (const field of EDIT_FIELDS) {
-            const area = this.areas.get(field.id);
-            if (area)
-                piece[field.id] = area.value.replace(/\s+$/, "");
-        }
-    }
-    cancelEdit() {
+    togglePanel(panel) {
         return __awaiter(this, void 0, void 0, function* () {
-            if (!this.storePath && isInlineExam(this.source)) {
-                this.doc = parseExam(this.source);
+            if (!this.doc)
+                return;
+            if (this.open[panel]) {
+                const dirty = this.liveField === panel && this.finishLiveSync();
+                this.open[panel] = false;
+                if (dirty)
+                    void this.persistCaptured();
+                yield this.paint();
+                return;
             }
-            else if (this.storePath) {
-                try {
-                    this.doc = parseExam(yield this.readStore());
-                }
-                catch (err) {
-                    new ObsidianApi.Notice(err instanceof Error ? err.message : "题目没有重新读出来");
-                    return;
-                }
-            }
-            this.editing = false;
-            this.editHost.hidden = true;
-            this.editHost.empty();
-            this.areas.clear();
-            yield this.paint();
+            this.open[panel] = true;
+            yield this.beginLive(panel);
         });
     }
-    /** 换题或退出做题模式前，把正在编辑的内容写回去。失败时留在编辑状态。 */
+    beginLive(field) {
+        return __awaiter(this, void 0, void 0, function* () {
+            if (!this.doc || this.liveField === field)
+                return;
+            if (this.liveField) {
+                this.finishLiveSync();
+                yield this.persistCaptured();
+                yield this.paint();
+            }
+            const el = field === "stem" ? this.stemEl : this.panelEls[field];
+            if (field !== "stem") {
+                this.open[field] = true;
+                el.hidden = false;
+            }
+            this.liveField = field;
+            this.mountLive(el, this.current()[field]);
+            this.syncButtons(this.doc, this.current());
+            window.setTimeout(() => {
+                var _a;
+                if (this.liveField === field)
+                    (_a = el.querySelector("textarea")) === null || _a === void 0 ? void 0 : _a.focus();
+            }, 0);
+        });
+    }
+    /** 把正在改的文字收进题目，并退出直接编辑。返回有没有改过。 */
+    finishLiveSync() {
+        if (!this.liveField || !this.doc)
+            return false;
+        window.clearTimeout(this.saveTimer);
+        this.current()[this.liveField] = this.readLive();
+        this.liveField = null;
+        this.liveHost = null;
+        return true;
+    }
+    mountLive(el, markdown) {
+        this.dropPart(el);
+        el.empty();
+        el.hidden = false;
+        this.liveHost = el;
+        const sources = this.imageSources(markdown);
+        const segs = segmentField(markdown, (target) => {
+            const file = this.findImage(target, sources);
+            return file ? this.app.vault.getResourcePath(file) : null;
+        });
+        for (const seg of segs) {
+            if (seg.kind === "image") {
+                const img = el.createEl("img");
+                img.alt = "";
+                img.src = seg.src;
+                img.dataset.token = seg.token;
+                if (seg.width)
+                    img.style.width = `${seg.width}px`;
+                continue;
+            }
+            const area = el.createEl("textarea", { cls: "fh-exam-live" });
+            area.value = seg.text;
+            area.rows = Math.max(1, seg.text.split("\n").length);
+            const fit = () => {
+                area.style.height = "auto";
+                area.style.height = `${area.scrollHeight}px`;
+            };
+            fit();
+            area.addEventListener("input", () => {
+                fit();
+                this.queueSave();
+            });
+            area.addEventListener("blur", () => {
+                window.setTimeout(() => this.refreshLiveImages(), 0);
+            });
+        }
+    }
+    readLive() {
+        var _a;
+        const host = this.liveHost;
+        if (!host)
+            return "";
+        let out = "";
+        for (const child of Array.from(host.children)) {
+            if (child instanceof HTMLTextAreaElement)
+                out += child.value;
+            else if (child instanceof HTMLImageElement)
+                out += (_a = child.dataset.token) !== null && _a !== void 0 ? _a : "";
+        }
+        return out.replace(/\s+$/, "");
+    }
+    queueSave() {
+        window.clearTimeout(this.saveTimer);
+        this.saveTimer = window.setTimeout(() => {
+            if (!this.liveField || !this.doc)
+                return;
+            this.current()[this.liveField] = this.readLive();
+            void this.persistCaptured();
+        }, 500);
+    }
+    /** 点到外面就存盘，并回到排好的正文，图片留在原来的位置。 */
+    refreshLiveImages() {
+        if (!this.liveField || !this.liveHost || !this.doc)
+            return;
+        if (this.liveHost.contains(document.activeElement))
+            return;
+        window.clearTimeout(this.saveTimer);
+        this.current()[this.liveField] = this.readLive();
+        this.liveField = null;
+        this.liveHost = null;
+        void this.persistCaptured();
+        void this.paint();
+    }
+    /** 换题或退出做题模式前，把正在改的内容写回去。 */
     prepareToLeave() {
         return __awaiter(this, void 0, void 0, function* () {
-            if (!this.editing)
-                return true;
-            yield this.saveEdit();
-            return !this.editing;
+            window.clearTimeout(this.saveTimer);
+            const dirty = this.finishLiveSync();
+            if (dirty)
+                yield this.persistCaptured();
+            else
+                yield this.saveQueue;
+            return true;
         });
     }
-    saveEdit() {
-        return __awaiter(this, void 0, void 0, function* () {
-            const doc = this.doc;
-            if (!doc || this.saving)
+    persistCaptured() {
+        const doc = this.doc;
+        if (!doc || this.dead)
+            return Promise.resolve();
+        const text = serializeExam(doc);
+        if (text === this.savedText)
+            return this.saveQueue;
+        this.saveQueue = this.saveQueue.then(() => __awaiter(this, void 0, void 0, function* () {
+            if (this.dead)
                 return;
-            this.captureEdit();
             this.saving = true;
-            this.syncButtons(doc, this.current());
+            this.skipReload = true;
             try {
-                const text = serializeExam(doc);
                 if (this.storePath)
                     yield this.writeStore(text);
                 else
                     yield this.writeInline(text);
-                this.editing = false;
-                this.editHost.hidden = true;
-                this.editHost.empty();
-                this.areas.clear();
+                this.savedText = text;
             }
             catch (err) {
+                this.skipReload = false;
                 new ObsidianApi.Notice(err instanceof Error ? err.message : "没有写回去");
             }
             finally {
                 this.saving = false;
             }
-            yield this.paint();
-        });
+        }));
+        return this.saveQueue;
     }
     readStore() {
         return __awaiter(this, void 0, void 0, function* () {
@@ -10296,9 +10409,10 @@ class ExamCardView extends ObsidianApi.MarkdownRenderChild {
     }
     reloadFromDisk() {
         return __awaiter(this, void 0, void 0, function* () {
-            if (!this.storePath || this.editing || this.saving || this.dead)
+            if (!this.storePath || this.liveField || this.saving || this.dead)
                 return;
             this.doc = parseExam(yield this.readStore());
+            this.savedText = serializeExam(this.doc);
             yield this.paint();
         });
     }
@@ -10324,21 +10438,127 @@ class ExamCardView extends ObsidianApi.MarkdownRenderChild {
         this.parts.delete(el);
         prev.unload();
     }
+    imageSources(markdown) {
+        const paths = [];
+        const add = (path) => {
+            if (path && !paths.includes(path))
+                paths.push(path);
+        };
+        add(this.sourcePath);
+        if (this.storePath && this.app.vault.getAbstractFileByPath(this.storePath))
+            add(this.storePath);
+        const links = markdown.matchAll(/(?<!!)\[\[([^\]|#\n]+)/g);
+        for (const link of links) {
+            for (const base of paths.slice()) {
+                const dest = this.app.metadataCache.getFirstLinkpathDest(link[1].trim(), base);
+                if (dest)
+                    add(dest.path);
+            }
+        }
+        return paths;
+    }
+    /** 先按当前笔记和课本链接解析，找不到再按文件名在整个库里找。 */
+    findImage(link, sources) {
+        const raw = link.trim().replace(/^<|>$/g, "").split("?")[0].split("#")[0];
+        if (!raw || /^https?:\/\//i.test(raw) || !IMAGE_EXT.test(raw))
+            return null;
+        for (const source of sources) {
+            const dest = this.app.metadataCache.getFirstLinkpathDest(raw, source);
+            if (dest && IMAGE_EXT.test(dest.name))
+                return dest;
+            const slash = source.lastIndexOf("/");
+            const dir = slash >= 0 ? source.slice(0, slash + 1) : "";
+            const file = this.app.vault.getAbstractFileByPath(ObsidianApi.normalizePath(dir + raw.replace(/^\.\//, "")));
+            if (file instanceof ObsidianApi.TFile && IMAGE_EXT.test(file.name))
+                return file;
+        }
+        const base = raw.split("/").pop() || raw;
+        const hits = this.app.vault.getFiles().filter((file) => file.name === base);
+        if (!hits.length)
+            return null;
+        if (hits.length === 1)
+            return hits[0];
+        const dirs = sources.map((source) => source.slice(0, Math.max(source.lastIndexOf("/"), 0)));
+        hits.sort((a, b) => imageRank(a, dirs) - imageRank(b, dirs) || a.path.length - b.path.length);
+        return hits[0];
+    }
     fill(el, markdown, token) {
         return __awaiter(this, void 0, void 0, function* () {
-            const holder = document.createElement("div");
+            const sources = this.imageSources(markdown);
+            const images = new Map();
+            let n = 0;
+            IMAGE_TOKEN.lastIndex = 0;
+            const text = markdown.replace(IMAGE_TOKEN, (full, wikiInner, _alt, url) => {
+                const spec = wikiInner
+                    ? wikiImageTarget(wikiInner)
+                    : url && IMAGE_EXT.test(url.split("?")[0].split("#")[0])
+                        ? { path: url.trim(), width: undefined }
+                        : null;
+                if (!spec || /^https?:\/\//i.test(spec.path))
+                    return full;
+                const file = this.findImage(spec.path, sources);
+                if (!file)
+                    return full;
+                const id = String(n++);
+                images.set(id, { src: this.app.vault.getResourcePath(file), width: spec.width });
+                return `⟦fhimg:${id}⟧`;
+            });
+            this.dropPart(el);
+            el.empty();
             const part = new ObsidianApi.Component();
             this.addChild(part);
-            yield ObsidianApi.MarkdownRenderer.renderMarkdown(markdown, holder, this.sourcePath, part);
+            yield ObsidianApi.MarkdownRenderer.renderMarkdown(text, el, this.sourcePath, part);
             if (token !== this.paintToken || this.dead) {
                 part.unload();
                 return;
             }
-            this.dropPart(el);
+            replaceImageMarkers(el, images);
             this.parts.set(el, part);
-            el.replaceChildren(...Array.from(holder.childNodes));
         });
     }
+}
+function segmentField(markdown, resolve) {
+    var _a, _b;
+    const out = [];
+    const re = new RegExp(IMAGE_TOKEN.source, "g");
+    let last = 0;
+    let found = re.exec(markdown);
+    while (found) {
+        const start = found.index;
+        if (start > last)
+            out.push({ kind: "text", text: markdown.slice(last, start) });
+        const token = found[0];
+        const spec = found[1]
+            ? wikiImageTarget(found[1])
+            : found[3] && IMAGE_EXT.test(found[3].split("?")[0].split("#")[0])
+                ? { path: found[3].trim(), width: undefined }
+                : null;
+        const src = spec && !/^https?:\/\//i.test(spec.path) ? resolve(spec.path) : null;
+        if (src && spec)
+            out.push({ kind: "image", token, src, width: spec.width });
+        else
+            out.push({ kind: "text", text: token });
+        last = start + token.length;
+        found = re.exec(markdown);
+    }
+    if (last < markdown.length || out.length === 0)
+        out.push({ kind: "text", text: markdown.slice(last) });
+    if (((_a = out[0]) === null || _a === void 0 ? void 0 : _a.kind) === "image")
+        out.unshift({ kind: "text", text: "" });
+    if (((_b = out[out.length - 1]) === null || _b === void 0 ? void 0 : _b.kind) === "image")
+        out.push({ kind: "text", text: "" });
+    return out;
+}
+function imageRank(file, dirs) {
+    for (const dir of dirs) {
+        if (!dir)
+            continue;
+        if (file.path.startsWith(dir + "/images/") || file.path.startsWith(dir + "/"))
+            return 0;
+    }
+    if (file.path.includes("/images/"))
+        return 1;
+    return 2;
 }
 function escapeRegExp(text) {
     return text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
