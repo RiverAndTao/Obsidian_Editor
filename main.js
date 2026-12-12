@@ -10308,8 +10308,12 @@ class ExamCardView extends ObsidianApi.MarkdownRenderChild {
                 yield this.paint();
                 return;
             }
+            if (this.liveField) {
+                this.finishLiveSync();
+                yield this.persistCaptured();
+            }
             this.open[panel] = true;
-            yield this.beginLive(panel);
+            yield this.paint();
         });
     }
     beginLive(field) {

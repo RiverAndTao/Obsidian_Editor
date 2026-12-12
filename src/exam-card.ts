@@ -382,8 +382,12 @@ export class ExamCardView extends MarkdownRenderChild {
             await this.paint();
             return;
         }
+        if (this.liveField) {
+            this.finishLiveSync();
+            await this.persistCaptured();
+        }
         this.open[panel] = true;
-        await this.beginLive(panel);
+        await this.paint();
     }
 
     private async beginLive(field: ExamField): Promise<void> {
