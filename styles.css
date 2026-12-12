@@ -1209,6 +1209,10 @@ body.typora-mode-active .markdown-source-view.mod-cm6 .cm-formatting-footref {
     background-color: var(--background-modifier-hover);
 }
 
+.format-hotkeys-toolbar.is-collapsed .format-hotkeys-toolbar-btn:not(.format-hotkeys-toolbar-toggle) {
+    display: none;
+}
+
 .format-hotkeys-lang-btn {
     min-width: 3em;
     font-family: var(--font-monospace);
@@ -2211,14 +2215,6 @@ body.typora-mode-active .markdown-source-view.mod-cm6 .cm-active.fh-term-body {
 
 .fh-exam-bar.fh-exam-actions {
     margin: 1.7em 0 0.15em;
-}
-
-.fh-exam.is-tools-hidden .fh-exam-bar button:not([data-act="tools"]) {
-    display: none;
-}
-
-.fh-exam.is-tools-hidden .fh-exam-actions {
-    display: none;
 }
 
 .fh-exam-bar button {

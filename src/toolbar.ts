@@ -50,6 +50,7 @@ const EDITOR_ACTIONS: Partial<Record<ToolbarButtonId, (editor: Editor) => void>>
 export class EditorToolbarManager {
     private toolbarEl: HTMLElement | null = null;
     private attachedView: MarkdownView | null = null;
+    private collapsed = false;
 
     constructor(private plugin: FormatHotkeysPlugin) {}
 
@@ -97,6 +98,8 @@ export class EditorToolbarManager {
 
         this.attachedView = view;
         this.toolbarEl = container.createDiv({ cls: TOOLBAR_CLASS });
+        this.toolbarEl.toggleClass("is-collapsed", this.collapsed);
+        this.addCollapseButton();
 
         for (const buttonId of this.plugin.settings.toolbarButtonOrder) {
             this.renderButton(view, buttonId);
@@ -108,6 +111,25 @@ export class EditorToolbarManager {
     private overflowButtonIds(): ToolbarButtonId[] {
         const visible = new Set(this.plugin.settings.toolbarButtonOrder);
         return ALL_TOOLBAR_BUTTONS.filter((id) => !visible.has(id));
+    }
+
+    private addCollapseButton(): void {
+        if (!this.toolbarEl) return;
+        const btn = this.toolbarEl.createEl("button", {
+            cls: "format-hotkeys-toolbar-btn format-hotkeys-toolbar-toggle",
+            text: this.collapsed ? "显示" : "隐藏",
+        });
+        btn.setAttr("aria-label", this.collapsed ? "显示功能按钮" : "隐藏功能按钮");
+        btn.setAttr("aria-pressed", this.collapsed ? "true" : "false");
+        this.plugin.registerDomEvent(btn, "mousedown", (e) => e.preventDefault());
+        this.plugin.registerDomEvent(btn, "click", (e) => {
+            e.preventDefault();
+            this.collapsed = !this.collapsed;
+            this.toolbarEl?.toggleClass("is-collapsed", this.collapsed);
+            btn.setText(this.collapsed ? "显示" : "隐藏");
+            btn.setAttr("aria-label", this.collapsed ? "显示功能按钮" : "隐藏功能按钮");
+            btn.setAttr("aria-pressed", this.collapsed ? "true" : "false");
+        });
     }
 
     private renderButton(view: MarkdownView, buttonId: ToolbarButtonId): void {

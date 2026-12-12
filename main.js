@@ -7300,6 +7300,7 @@ class EditorToolbarManager {
         this.plugin = plugin;
         this.toolbarEl = null;
         this.attachedView = null;
+        this.collapsed = false;
     }
     attach() {
         this.plugin.app.workspace.onLayoutReady(() => this.syncToolbar());
@@ -7332,6 +7333,8 @@ class EditorToolbarManager {
         }
         this.attachedView = view;
         this.toolbarEl = container.createDiv({ cls: TOOLBAR_CLASS });
+        this.toolbarEl.toggleClass("is-collapsed", this.collapsed);
+        this.addCollapseButton();
         for (const buttonId of this.plugin.settings.toolbarButtonOrder) {
             this.renderButton(view, buttonId);
         }
@@ -7340,6 +7343,26 @@ class EditorToolbarManager {
     overflowButtonIds() {
         const visible = new Set(this.plugin.settings.toolbarButtonOrder);
         return ALL_TOOLBAR_BUTTONS.filter((id) => !visible.has(id));
+    }
+    addCollapseButton() {
+        if (!this.toolbarEl)
+            return;
+        const btn = this.toolbarEl.createEl("button", {
+            cls: "format-hotkeys-toolbar-btn format-hotkeys-toolbar-toggle",
+            text: this.collapsed ? "显示" : "隐藏",
+        });
+        btn.setAttr("aria-label", this.collapsed ? "显示功能按钮" : "隐藏功能按钮");
+        btn.setAttr("aria-pressed", this.collapsed ? "true" : "false");
+        this.plugin.registerDomEvent(btn, "mousedown", (e) => e.preventDefault());
+        this.plugin.registerDomEvent(btn, "click", (e) => {
+            var _a;
+            e.preventDefault();
+            this.collapsed = !this.collapsed;
+            (_a = this.toolbarEl) === null || _a === void 0 ? void 0 : _a.toggleClass("is-collapsed", this.collapsed);
+            btn.setText(this.collapsed ? "显示" : "隐藏");
+            btn.setAttr("aria-label", this.collapsed ? "显示功能按钮" : "隐藏功能按钮");
+            btn.setAttr("aria-pressed", this.collapsed ? "true" : "false");
+        });
     }
     renderButton(view, buttonId) {
         switch (buttonId) {
@@ -9980,9 +10003,6 @@ class ExamCardView extends ObsidianApi.MarkdownRenderChild {
         this.skipReload = false;
         this.savedText = "";
         this.saveQueue = Promise.resolve();
-        this.onTools = () => {
-            this.applyTools();
-        };
         this.onExamSaved = (ev) => {
             const detail = ev.detail;
             if (detail !== this.storePath || this.dead)
@@ -10059,28 +10079,13 @@ class ExamCardView extends ObsidianApi.MarkdownRenderChild {
                 void this.togglePanel(act);
                 return;
             }
-            if (act === "tools") {
-                ExamCardView.toolsHidden = !ExamCardView.toolsHidden;
-                window.dispatchEvent(new CustomEvent("fh-exam-tools"));
-                return;
-            }
             if (act === "h")
                 this.stepHorizontal(1);
             else if (act === "base")
                 this.step("base");
         };
-        window.addEventListener("fh-exam-tools", this.onTools);
-        this.register(() => window.removeEventListener("fh-exam-tools", this.onTools));
         const axisBar = this.root.createDiv({ cls: "fh-exam-bar" });
         axisBar.addEventListener("click", onBarClick);
-        this.toolsBtn = axisBar.createEl("button", {
-            attr: {
-                type: "button",
-                "data-act": "tools",
-                "data-kind": "tool",
-                title: "隐藏原题、横向、答案、解析、课本",
-            },
-        });
         this.buttons.set("base", axisBar.createEl("button", {
             text: "原题",
             attr: { type: "button", "data-act": "base", "data-kind": "axis", title: "回到这道题本身" },
@@ -10119,14 +10124,6 @@ class ExamCardView extends ObsidianApi.MarkdownRenderChild {
         for (const panel of PANELS) {
             this.panelEls[panel.id].addEventListener("click", (ev) => this.onSurfaceClick(ev, panel.id));
         }
-        this.applyTools();
-    }
-    applyTools() {
-        const hidden = ExamCardView.toolsHidden;
-        this.root.classList.toggle("is-tools-hidden", hidden);
-        this.toolsBtn.textContent = hidden ? "显示" : "隐藏";
-        this.toolsBtn.title = hidden ? "显示功能按钮" : "隐藏功能按钮";
-        this.toolsBtn.setAttribute("aria-pressed", hidden ? "true" : "false");
     }
     step(act) {
         const doc = this.doc;
@@ -10603,7 +10600,6 @@ class ExamCardView extends ObsidianApi.MarkdownRenderChild {
         });
     }
 }
-ExamCardView.toolsHidden = false;
 function segmentField(markdown, resolve) {
     var _a, _b;
     const out = [];
